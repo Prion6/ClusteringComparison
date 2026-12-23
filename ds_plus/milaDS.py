@@ -8,9 +8,7 @@
 
 # -*- coding: utf-8 -*-
 import numpy as np
-import os
 import scipy as sc
-from scipy import stats
 import random
 from ds_plus import tools_DS
 
@@ -51,7 +49,7 @@ def DSp_groups(
     Zclus: redshift of the cluster. (float)
     cluster_name: String with the name of the cluster data. Is completely optional, by default is "cluster_proofs"
     nsims: integer with number of simulations, by default is 1000.
-    Plim_P: minimun probability of DS+ selection, in percent, by deafult is 10 (10%)
+    Plim_P: DS+ significance threshold in percent (default 1)
     Ng_jump: integer with number of multiplicity of assigned groups, by default is 3
     Ng_max: integer with the maximun number of multipliplicity, by default is square(N_gal of the cluster)
     overlapping_groups: If False, then when a galaxy is assigned to a DS+ group, all other groups to which that galaxy belongs are discarded, by default is False
@@ -76,8 +74,10 @@ def DSp_groups(
     cluster_name = "cluster_proofs" if cluster_name is None else cluster_name
     nsims = 1000 if nsims is None else nsims
     Plim_P = 1 if Plim_P is None else Plim_P
-    Ng_jump = 3 if Ng_jump is None else Ng_jump #minimum number of members in group
-    Ng_max = int(np.sqrt(len(Xcoor))) if Ng_max is None else Ng_max #maximum number of members in a group
+    Ng_jump = 3 if Ng_jump is None else Ng_jump  # minimum number of members in group
+    Ng_max = (
+        int(np.sqrt(len(Xcoor))) if Ng_max is None else Ng_max
+    )  # maximum number of members in a group
     compare_Method = "loess" if compare_Method is None else compare_Method
     ddof = 1 if ddof is None else ddof
     auth_i = "MDvdB200" if auth_i is None else auth_i
@@ -95,21 +95,6 @@ def DSp_groups(
         1.0 * Plim_P / 100
     )  # arbitrarial value, if necesary to check how change the results with other values of Plim
 
-    path_data_DS = "./data_DS_results/cluster_name_" + str(cluster_name) + "/"
-    if not os.path.exists(path_data_DS):
-        os.makedirs(path_data_DS)
-
-    path_data_DS_results = (
-        "./data_DS_results/cluster_name_"
-        + str(cluster_name)
-        + "/Plim_"
-        + str(Plim_P)
-        + "p/"
-    )
-    if not os.path.exists(path_data_DS_results):
-        os.makedirs(path_data_DS_results)
-
-
     Vmean_clus = np.mean(data_glx_in_cluster[:, 3])
     sigma_1D_clus = np.std(data_glx_in_cluster[:, 3])
     V200_clus = np.sqrt(3.0) * sigma_1D_clus
@@ -121,7 +106,7 @@ def DSp_groups(
         * 1.0
         / (10.0 * H0 * (1 + Z_i) ** 1.5)
     )
-    r200_clus_M1 = G * M200_clus_M1 / (V200_clus ** 2.0)
+    r200_clus_M1 = G * M200_clus_M1 / (V200_clus**2.0)
 
     conc_Biv = 6.76 * ((M200_clus_M1 / 1e12) ** (-0.098))
     params_cluster = tools_DS.nfw_params(
@@ -161,14 +146,14 @@ def DSp_groups(
         r_fit = np.linspace(r_min, r_max + 800, 1000)
 
         sigma_fit = (
-            coef_fit_sigma[0] * (r_fit ** 3)
-            + coef_fit_sigma[1] * (r_fit ** 2)
+            coef_fit_sigma[0] * (r_fit**3)
+            + coef_fit_sigma[1] * (r_fit**2)
             + coef_fit_sigma[2] * (r_fit)
             + coef_fit_sigma[3]
         )
-        func_sigma = (
-            lambda Rpos: coef_fit_sigma[0] * (Rpos ** 3)
-            + coef_fit_sigma[1] * (Rpos ** 2)
+        func_sigma = lambda Rpos: (
+            coef_fit_sigma[0] * (Rpos**3)
+            + coef_fit_sigma[1] * (Rpos**2)
             + coef_fit_sigma[2] * (Rpos)
             + coef_fit_sigma[3]
         )
@@ -180,7 +165,7 @@ def DSp_groups(
     Ypos = data_glx_in_cluster[:, 2]
     Vel_LOS = data_glx_in_cluster[:, 3]
 
-    Rij_to_center = np.sqrt(Xpos ** 2 + Ypos ** 2)
+    Rij_to_center = np.sqrt(Xpos**2 + Ypos**2)
 
     data_glx_in_cluster = np.column_stack((sh_id, Xpos, Ypos, Vel_LOS, Rij_to_center))
 
@@ -193,12 +178,9 @@ def DSp_groups(
     data_DS_substructure = []
 
     for idx in range(0, len(data_glx_in_cluster)):
-
         sh_ID = data_glx_in_cluster[idx, 0].astype("int32")
-        # print("idx:",idx+1, "sh ID:", sh_ID)
 
         for Ng_j in list_Ng:
-
             dist_to_glx_i = np.sqrt(
                 (data_glx_in_cluster[:, 1] - data_glx_in_cluster[idx, 1]) ** 2.0
                 + (data_glx_in_cluster[:, 2] - data_glx_in_cluster[idx, 2]) ** 2.0
@@ -253,7 +235,6 @@ def DSp_groups(
 
             # simple interpolation
             if compare_Method == "loess":
-
                 if av_dist < 10 ** l_x[0]:
                     R_mean_int = 10 ** l_x[0]  # 1st value
                     sigma_mean_int = 10 ** l_y[0]  # 1st value
@@ -263,8 +244,8 @@ def DSp_groups(
                     sigma_mean_int = 10 ** l_y[-1]  # 1st value
 
                 if av_dist > 10 ** l_x[0] and av_dist < 10 ** l_x[-1]:
-                    R_up = np.where(10 ** l_x >= av_dist)[0][0]
-                    R_down = np.where(10 ** l_x < av_dist)[0][-1]
+                    R_up = np.where(10**l_x >= av_dist)[0][0]
+                    R_down = np.where(10**l_x < av_dist)[0][-1]
                     R_mean_int = np.mean(
                         [10 ** l_x[R_up], 10 ** l_x[R_down]]
                     )  # simple interpolation
@@ -286,7 +267,7 @@ def DSp_groups(
 
             # delta v:
             delta_v = (
-                Ng_j ** 0.5
+                Ng_j**0.5
                 * np.abs(V_mean_group - Vmean_clus)
                 / (t_Student * sigma_cl_at_GroupDist)
             )
@@ -301,7 +282,6 @@ def DSp_groups(
             N_sims = nsims
             data_sim_deltas = []
             for ss in range(N_sims):
-
                 # we generate Ncl random numbers (with a normal distribution):
                 random_vals = np.random.normal(
                     loc=0, scale=sigma_cl_at_GroupDist, size=Ng_clus
@@ -318,7 +298,7 @@ def DSp_groups(
 
                 # delta v:
                 delta_v_sim = (
-                    Ng_j ** 0.5
+                    Ng_j**0.5
                     * np.abs(V_mean_group_sim - Vmean_clus)
                     / (t_Student * sigma_cl_at_GroupDist)
                 )
@@ -388,33 +368,6 @@ def DSp_groups(
     # 9:P_sigma
     # 10:minimun value between Pv and Ps (ds)
 
-    data_header = " idx_gal   gal_id   Ngal    Ri_avr(kpc)  size_i(kpc)   sigma_i(km/s)   delta_v    delta_sigma     P_v      P_sigma    Pmin(ds)"
-    np.savetxt(
-        path_data_DS
-        + "data_DS_cluster_N_"
-        + str(cluster_name)
-        + "_"
-        + str(nsims)
-        + "sims.dat",
-        data_DS_substructure,
-        header=data_header,
-        fmt=[
-            "%7.f",
-            "%9.f",
-            "%7.f",
-            "%13.2f",
-            "%13.2f",
-            "%13.2f",
-            "%12.5f",
-            "%12.5f",
-            "%10.4f",
-            "%10.4f",
-            "%10.4f",
-        ],
-    )
-
-    #print("end DS+ individual probabilities")
-
     # ****** Part 2 location program, using the nooverlaping principle: ********
 
     # first we need to generate a matrix with min(Pv,Ps), Ng_mult, idx_g, and then sort by the lowest probability:
@@ -459,7 +412,6 @@ def DSp_groups(
     count = 0  # counter for GrNr
     # for idx in list_idx[:3]:
     for idx in list_idx:
-
         # print "idx:", idx
         # ++++ condition for galaxies that were assigned: ++++
         if allocation_data[idx, 8] != -1:
@@ -477,7 +429,6 @@ def DSp_groups(
         sigma_i = data_gal_i_sort_by_ds[row_Ngal_i, 5]
         Pmin_i = data_gal_i_sort_by_ds[row_Ngal_i, 10]
         GrNr_i = count
-        # print("Pmin:", Pmin_i)
 
         # -------- now to obtain the informatio for the group members: --------
 
@@ -509,7 +460,6 @@ def DSp_groups(
 
         # if the number or members is less to 3, not assing the galaxies to a group:
         if len(idx_interest) <= 2:
-            #print(" few members")
             continue
 
         # ++++++++ overlapping condition: +++++++++
@@ -650,7 +600,6 @@ def DSp_groups(
                 if d_ij < max(max_dist_i, max_dist_j) and np.abs(
                     Vmean_gr_i - Vmean_gr_j
                 ) < max(np.abs(max_Vmean_gr_i), np.abs(max_Vmean_gr_j)):
-                    #print("merge between gr_i:", gr_i, "and gr_j:", gr_j)
                     merg_lost.append(gr_j)
                     merg_add.append(gr_i)
 
@@ -664,33 +613,6 @@ def DSp_groups(
     # ================================================================
 
     # save results:
-    data_header_allocate = " idx_gal   shID  Ngali  Ngalf    Rij(kpc)  size(kpc)  sigm(km/s)  Pmin(ds)    GrNr    x(kpc)    y(kpc)   V_LOS(km/s)"
-    np.savetxt(
-        path_data_DS_results
-        + "data_DS_groups_allocation_Plim_"
-        + str(Plim_P)
-        + "_"
-        + str(nsims)
-        + "sims_cluster_N_"
-        + str(cluster_name)
-        + ".dat",
-        allocation_data,
-        header=data_header_allocate,
-        fmt=[
-            "%7.f",
-            "%8.f",
-            "%6.f",
-            "%6.f",
-            "%11.2f",
-            "%10.2f",
-            "%10.2f",
-            "%10.4f",
-            "%7.f",
-            "%10.2f",
-            "%10.2f",
-            "%10.2f",
-        ],
-    )
 
     # 0:idx galaxies
     # 1:sh ID
@@ -704,7 +626,6 @@ def DSp_groups(
     # 9-10:(X,Y) pos
     # 11:V_LOS
 
-    #print("end DS+ groups location")
     # ************************************************************************
 
     # *********** part 3: summary of properties of DS+ groups: ***************
@@ -735,40 +656,12 @@ def DSp_groups(
 
     summary_DS_grs = np.array(summary_DS_grs)
 
-    #if summary_DS_grs.shape == (0,):
-        #print("groups not found")
-
     if len(summary_DS_grs) > 1:
         summary_DS_grs = summary_DS_grs[summary_DS_grs[:, 0].argsort()]
-        data_header_summary = "  GrNr    Ngal    Rij(kpc)  size(kpc)  sigm(km/s)  Vmean(km/s) Pmin(ds)   Pmin_avr(ds)"
-        np.savetxt(
-            path_data_DS_results
-            + "summary_data_DS_groups_"
-            + str(Plim_P)
-            + "_"
-            + str(nsims)
-            + "sims_cluster_N_"
-            + str(cluster_name)
-            + ".dat",
-            summary_DS_grs,
-            header=data_header_summary,
-            fmt=[
-                "%7.f",
-                "%7.f",
-                "%11.2f",
-                "%10.2f",
-                "%10.2f",
-                "%10.2f",
-                "%10.4f",
-                "%10.4f",
-            ],
-        )
 
-    #print("end summary DS+ groups")
     # ************************************************************************
 
     # ****** Returns: ********
-    #print(len(summary_DS_grs), " DS+ groups detected")
     return data_DS_substructure, allocation_data, summary_DS_grs
     # ************************
 

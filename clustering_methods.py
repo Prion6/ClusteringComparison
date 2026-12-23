@@ -1,120 +1,178 @@
-import numpy as np
-import pandas as pd
-from sklearn.mixture import BayesianGaussianMixture
-from sklearn.cluster import DBSCAN, OPTICS, KMeans, AgglomerativeClustering, AffinityPropagation, Birch
-from scipy.cluster.hierarchy import linkage
+"""Direct fits. All methods return one integer label per input row."""
+
+import random
+from time import perf_counter
+from contextlib import redirect_stdout
+from io import StringIO
+
 import hdbscan
-import cluster_utils as cu
+import numpy as np
+from astro_utils import los_vel
+from astropy.stats import biweight_location
+from kneed import KneeLocator
+from my_data_manager import CENTRAL, NOISE
+from sklearn.cluster import (
+    DBSCAN,
+    OPTICS,
+    AffinityPropagation,
+    AgglomerativeClustering,
+    KMeans,
+)
+from sklearn.mixture import BayesianGaussianMixture
+from sklearn.neighbors import NearestNeighbors
 
-
-def run_GMM(data, params):
-    cuts = int(len(data) * params.get('max_clusters', 0.2))
-    clusterer = BayesianGaussianMixture(
-        n_components=cuts,
-        covariance_type=params.get('covariance_type', 'full'),
-        max_iter=params.get('max_iter',1000)
+METHODS = (
+    "BGMM",
+    "DBSCAN",
+    "HDBSCAN",
+    "OPTICS",
+    "K-means",
+    "Agglomerative Clustering",
+    "Affinity Propagation",
+    "DS+",
+    "CALSAGOS",
+)
+SHORT = dict(
+    zip(
+        METHODS,
+        [
+            "BGMM",
+            "DBSCAN",
+            "HDBSCAN",
+            "OPTICS",
+            "K-means",
+            "AC",
+            "AP",
+            "DS+",
+            "CALSAGOS",
+        ],
     )
-    clusterer.fit(data)
-    probabilities = clusterer.predict_proba(data)
-    labels = probabilities.argmax(axis=1)
-    return labels, probabilities, clusterer
+)
 
 
-def run_HDBSCAN(data, params):
-    clusterer = hdbscan.HDBSCAN(
-        min_cluster_size=params.get('min_cluster_size', 5)
+def partition(xy, method, seed):
+    """Compute the knee on actual k values, including the upper bound."""
+    ks = range(1, len(xy) // 10 + 1)
+    scores = []
+
+    for k in ks:
+        if method == "K-means":
+            model = KMeans(n_clusters=k, n_init="auto", random_state=seed).fit(xy)
+            labels = model.labels_
+            scores.append(model.inertia_)
+        else:
+            labels = AgglomerativeClustering(n_clusters=k, linkage="ward").fit_predict(
+                xy
+            )
+            # The original Ward selector sums unsquared centroid distances.
+            groups = [xy[labels == i] for i in range(k)]
+            scores.append(
+                sum(np.linalg.norm(g - g.mean(axis=0), axis=1).sum() for g in groups)
+            )
+
+    k = KneeLocator(list(ks), scores, curve="convex", direction="decreasing").knee
+    # Refit after selection so elapsed time includes both stages.
+    if method == "K-means":
+        return KMeans(n_clusters=k or 1, n_init="auto", random_state=seed).fit_predict(
+            xy
+        )
+    return AgglomerativeClustering(n_clusters=k or 1, linkage="ward").fit_predict(xy)
+
+
+def restore(ids, labels, n):
+    """Both astronomical implementations can return rows in group order."""
+    ids = np.asarray(ids, dtype=float)
+    if not np.array_equal(np.sort(ids), np.arange(n)):
+        raise ValueError("Invalid returned galaxy indices")
+    result = np.empty(n, dtype=int)
+    result[ids.astype(int)] = labels
+    return result
+
+
+def astronomical(host, method, seed, nsims):
+    from calsagos import clumberi, lagasu, utils
+    from ds_plus.milaDS import DSp_groups
+
+    ra, dec = host["xy"].T
+    z = host["redshifts"]
+    n = len(z)
+    random.seed(seed)
+    np.random.seed(seed)
+    if method == "DS+":
+        x, y = ((host["xy"] - host["center"]) * host["scale"] * 1000).T
+        v = los_vel(z, host["z"])
+        _, allocation, _ = DSp_groups(
+            x, y, v, host["z"], nsims=nsims, Plim_P=1, Ng_jump=3, overlapping_groups=False
+        )
+        return restore(allocation[:, 0], allocation[:, 8], n)
+    ids = np.arange(n)
+    cuts = n // 10
+    members = clumberi.clumberi(ids, ra, dec, z, host["z"], *host["center"], cuts)
+    distances = utils.calc_knn_galaxy_distance(members[1], members[2], 4)[0]
+    eps = utils.best_eps_dbscan(np.arange(len(distances)), np.asarray(distances, float))
+    output = lagasu.lagasu(
+        ids,
+        ra,
+        dec,
+        z,
+        cuts,
+        eps,
+        4,
+        "euclidean",
+        "dbscan",
+        *host["center"],
+        host["z"],
+        host["r200"] / host["scale"],
+        "zspec",
     )
-    labels = clusterer.fit_predict(data)
-    probabilities = clusterer.probabilities_
-    return labels, probabilities, clusterer
-
-
-def run_DBSCAN(data, params):
-    min_samples = params.get('min_cluster_size', 5)
-
-    sorted_distances = cu.find_eps(data, min_samples)
-    elbow_value, elbow_point, location, location_point, median, median_point, mean, mean_point = cu.get_key_points(sorted_distances)
-
-    eps = location
-
-    clusterer = DBSCAN(eps=eps, min_samples=min_samples)
-    labels = clusterer.fit_predict(data)
-    probabilities = np.ones_like(labels, dtype=float)
-    return labels, probabilities, clusterer
-
-
-def run_OPTICS(data, params):
-    clusterer = OPTICS(
-        min_samples=params.get('min_cluster_size', 5),
-        max_eps=params.get('max_eps', np.inf)
+    # Corrected -1 includes both the central structure and DBSCAN noise.
+    labels = np.where(
+        output[5] == -1, NOISE, np.where(output[6] == -1, CENTRAL, output[6])
     )
-    labels = clusterer.fit_predict(data)
-    probabilities = np.ones_like(labels, dtype=float)
-    return labels, probabilities, clusterer
+    return restore(output[0], labels, n)
 
 
-def run_Kmeans(data, params):
-    max_clusters = int(len(data) * params.get('max_clusters', 0.2))
-    random_state = params.get('random_state', 0)
-
-    sse = []
-    for k in range(1, max_clusters):
-        clusterer = KMeans(n_clusters=k, random_state=random_state)
-        clusterer.fit(data)
-        sse.append(clusterer.inertia_)
-
-    elbow_value, elbow_point, location, location_point, median, median_point, mean, mean_point = cu.get_key_points(sse)
-
-    n_clusters = elbow_point
-
-    clusterer = KMeans(n_clusters=n_clusters, random_state=random_state)
-    clusterer.fit(data)
-    labels = clusterer.predict(data)
-    probabilities = np.ones_like(labels, dtype=float)
-    return labels, probabilities, clusterer
-
-def run_Aglomerative_Clustering(data, params):
-    max_clusters = int(len(data) * params.get('max_clusters', 0.2))
-    linkage_type = params.get('linkage', 'ward')
-
-    sse = []
-
-    for k in range(1, max_clusters):
-        clusterer = AgglomerativeClustering(n_clusters=k, linkage=linkage_type)
-        clusterer.fit(data)
-        labels = clusterer.labels_
-
-        cluster_centers = []
-        wcss_k = 0.0
-
-        for i in range(k):
-            cluster_points = data[labels == i]
-            center = cluster_points.mean(axis=0)  # shape (2,)
-            cluster_centers.append(center)
-            distances = np.linalg.norm(cluster_points - center, axis=1)
-            wcss_k += distances.sum()
-
-        cluster_centers = np.array(cluster_centers)
-        sse.append(wcss_k)
-
-    # Choose optimal number of clusters (e.g. elbow method)
-    elbow_value, elbow_point, location, location_point, median, median_point, mean, mean_point = cu.get_key_points(sse)
-    n_clusters = elbow_point
-
-    # Final clustering
-    clusterer = AgglomerativeClustering(n_clusters=n_clusters, linkage=linkage_type)
-    clusterer.fit(data)
-    labels = clusterer.labels_
-    probabilities = np.ones_like(labels, dtype=float)
-
-    return labels, probabilities, clusterer
+def fit(host, method, seed, nsims=1000):
+    """Only DS+ and CALSAGOS receive redshift information."""
+    x = host["xy"]
+    if method in ("DS+", "CALSAGOS"):
+        with redirect_stdout(StringIO()):
+            return astronomical(host, method, seed, nsims)
+    if method in ("K-means", "Agglomerative Clustering"):
+        return partition(x, method, seed)
+    if method == "DBSCAN":
+        # Query the training array explicitly to include self, matching min_samples.
+        d = NearestNeighbors(n_neighbors=4).fit(x).kneighbors(x)[0][:, -1]
+        model = DBSCAN(eps=float(biweight_location(d)), min_samples=4)
+    elif method == "HDBSCAN":
+        model = hdbscan.HDBSCAN(min_cluster_size=4, core_dist_n_jobs=1)
+    elif method == "OPTICS":
+        model = OPTICS(min_samples=4)
+    elif method == "BGMM":
+        model = BayesianGaussianMixture(
+            n_components=len(x) // 10, max_iter=1000, random_state=seed
+        )
+    elif method == "Affinity Propagation":
+        model = AffinityPropagation(random_state=seed)
+    else:
+        raise ValueError(method)
+    return model.fit_predict(x)
 
 
-
-def run_Affinity_Propagation(data, params):
-    clusterer = AffinityPropagation()
-
-    clusterer.fit(data)
-    labels = clusterer.labels_
-    probabilities = np.ones_like(labels, dtype=float)
-    return labels, probabilities, clusterer
+def fit_host(job):
+    host, method, runs, seed, nsims = job
+    predictions = []
+    seconds = []
+    for i in range(runs):
+        state = int(
+            np.random.SeedSequence(
+                [seed, host["id"], METHODS.index(method), i]
+            ).generate_state(1)[0]
+        )
+        start = perf_counter()
+        labels = fit(host, method, state, nsims)
+        seconds.append(perf_counter() - start)
+        if labels.shape != (len(host["xy"]),):
+            raise ValueError((host["id"], method, i))
+        predictions.append(labels)
+    return np.stack(predictions), seconds

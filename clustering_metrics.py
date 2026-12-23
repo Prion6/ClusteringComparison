@@ -1,365 +1,337 @@
+"""Recovery diagnostics. Rows are reference satellites, columns are predictions."""
+
 import numpy as np
-from scipy.spatial.distance import cdist
-from sklearn.metrics import confusion_matrix
-from itertools import combinations
-from sklearn.metrics import confusion_matrix
-from sklearn.metrics.cluster import contingency_matrix
 import pandas as pd
-import my_data_manager as mdm
+from scipy.stats import spearmanr
+from statsmodels.nonparametric.smoothers_lowess import lowess
+from astropy.coordinates import angular_separation
+from cluster_utils import calculate_overlap_metrics, distance_match, membership_pairs, scores
+from my_data_manager import DEFAULT_FLAGS
+from scipy.stats import ks_2samp
+from sklearn import metrics
 
-def get_lax_match(true, pred):
 
-    # True Positives: Estimated matches the real value and is positive
-    tp = np.sum((true >= 0) & (pred >= 0))
-    # False Positives: Estimated is positive but does not match real
-    fp = np.sum((true < 0) & (pred >= 0))
-    # True Negatives: Both real and estimated are non-positive and match
-    tn = np.sum((true < 0) & (pred < 0))
-    # False Negatives: Real is positive, but estimated does not match or is non-positive
-    fn = np.sum((true >= 0) & (pred < 0))
+def validation(host, labels):
+    """External scores exclude only original central galaxies. Internal scores use all rows."""
+    keep = host["truth"] != host.get("reference_flags", DEFAULT_FLAGS)["central"]
+    row = {}
+    if keep.any():
+        row["ARI"] = metrics.adjusted_rand_score(host["truth"][keep], labels[keep])
+        row["VM"] = metrics.v_measure_score(host["truth"][keep], labels[keep])
+    if 1 < len(np.unique(labels)) < len(labels):
+        row["SS"] = metrics.silhouette_score(host["xy"], labels)
+        row["CHI"] = metrics.calinski_harabasz_score(host["xy"], labels)
+        row["DBI"] = metrics.davies_bouldin_score(host["xy"], labels)
+    f = host
+    for name, v in [("colour", f["mag_g"] - f["mag_r"]), ("magnitude", f["mag_r"])]:
+        a = v[(host["truth"] >= 0) & np.isfinite(v)]
+        b = v[(labels != host.get("prediction_flags", DEFAULT_FLAGS)["noise"]) & np.isfinite(v)]
+        if min(len(a), len(b)) >= 3:
+            row[name] = ks_2samp(a, b, method="asymp").statistic
+    return row
 
-    return tp, fp, tn, fn
 
-def get_completitud(tp, fn):
-    return (tp/(tp + fn))
+def evaluate(host, labels, method, *, allow_noise_match=True):
+    """Score one host-run. Never drop contaminants from predicted group sizes."""
+    pairs = calculate_overlap_metrics(
+        host["xy"], host["truth"], labels, details=True,
+        prediction_flags=host.get("prediction_flags", DEFAULT_FLAGS),
+    )
+    refs, preds = pairs["refs"], pairs["preds"]
+    a, b, common = pairs["a"], pairs["b"], pairs["common"]
+    rc, pc = pairs["rc"], pairs["pc"]
+    member, area = pairs["member"], pairs["area"]
+    nr, npred = len(refs), len(preds)
+    row = validation(host, labels)
+    row.update(n_ref=nr, n_pred=npred, ratio=npred / nr if nr else np.nan)
+    for name, matrix in [("member", member), ("area", area)]:
+        for metric, best in zip(("C", "P", "F1"), matrix.max(axis=1, initial=0)):
+            for t in (0.8, 0.5):
+                row[f"{name}_{metric}_{int(t * 100)}"] = (
+                    100 * np.count_nonzero(best >= t) / max(1, npred)
+                )
+    f1 = member[2]
+    radius = np.linalg.norm(rc - host["center"], axis=1) * host["scale"] / host["r200"]
+    # Noise can win a best match but does not count as a detection.
+    high, matches = membership_pairs(host, labels, a, rc, {}, allow_noise_match=allow_noise_match)
+    row["member_F1_80"] = high
+    satellites = [
+        {
+            "satellite": ref,
+            "radius": rad,
+            "f1": score,
+            "offset": offset,
+            "fragments": fragments,
+            "partner": partner,
+        }
+        for ref, rad, (score, offset, fragments, partner) in zip(
+            refs, radius, matches, strict=True
+        )
+    ]
+    if method == "DS+":
+        row["galaxy_C"] = common.sum() / a.sum() if nr else np.nan
+        row["galaxy_P"] = common.sum() / b.sum() if npred else np.nan
+    if method == "CALSAGOS":
+        # The literature comparison uses great-circle distances, unlike the radial analysis.
+        # Only this comparison imposes a three-member predicted minimum.
+        eligible = b.sum(axis=1) >= 3
+        npred = int(eligible.sum())
+        pc, f1, common = pc[eligible], f1[:, eligible], common[:, eligible]
+        dist = (
+            np.rad2deg(
+                angular_separation(*np.deg2rad(rc.T[:, :, None]), *np.deg2rad(pc.T))
+            )
+            * host["scale"]
+        )
+        for limit, shared in [(0.2, False), (0.5, False), (0.5, True)]:
+            pairs = distance_match(dist, f1, common, limit, shared)
+            n = len(pairs)
+            key = f"{limit}_" + ("shared" if shared else "all")
+            row[key + "_C"] = n / nr if nr else np.nan
+            row[key + "_P"] = n / npred if npred else np.nan
+            row[key + "_F1"] = 2 * n / (nr + npred) if nr + npred else np.nan
+            row[key + "_empty"] = sum(common[i, j] == 0 for i, j in pairs)
+            row[key + "_pairs"] = n
+    return row, satellites
 
-def get_purity(tp, fp):#recall
-    return (tp/(tp + fp))
 
-def get_f1_score(completitud, purity):
-    
-    return 2 * (completitud * purity) / (completitud + purity)
+def summarize(runs, props, out):
+    """One observation per valid host-run, except the literature comparisons."""
+    props[["log_mass", "r200", "z", "richness", "satellites"]].describe().to_csv(
+        out / "sample.csv"
+    )
+    for metric in ["ARI", "VM", "SS", "CHI", "DBI", "colour", "magnitude"]:
+        if metric not in runs:
+            runs[metric] = np.nan
 
-def get_rand_index(tp, fp, tn, fn):
-     return (tp + tn)/(tp + fp + tn + fn)
+    def table(name, columns, groups=None):
+        data = runs.groupby(["method"] + (groups or []), sort=False)[columns].agg(
+            ["mean", "std", "count"]
+        )
+        data.columns = ["_".join(c) for c in data.columns]
+        # The internal dispersions use population SD.
+        for col in set(columns) & {"SS", "CHI", "DBI"}:
+            data[col + "_std"] = runs.groupby("method", sort=False)[col].std(ddof=0)
+        data.to_csv(out / (name + ".csv"))
+        return data
 
-def get_dunn_index(data, labels):
-    """
-    Calculate the Dunn Index for clustering.
+    table("external_indices", ["ARI", "VM"])
+    table("validation", ["seconds", "ARI", "VM", "SS", "CHI", "DBI"])
+    table("photometry", ["colour", "magnitude"])
+    table("mass_ari", ["ARI"], ["mass_bin"])
+    table("mass_v_measure", ["VM"], ["mass_bin"])
+    table("richness", ["ARI", "VM"], ["quintile"])
+    groups = runs.groupby("method", sort=False)
+    groups.ratio.quantile([0.05, 0.25, 0.5, 0.75, 0.95]).unstack().to_csv(
+        out / "count_ratios.csv"
+    )
+    columns = [c for c in runs if c.startswith(("member_", "area_"))]
+    groups[columns].mean().to_csv(out / "threshold_percent.csv")
+    if "galaxy_C" in runs:
+        ds = runs[runs.method == "DS+"].groupby("host")[["galaxy_C", "galaxy_P"]].mean()
+        ds.agg(["mean", "std", "count"]).to_csv(out / "dsplus_galaxies.csv")
+    if "0.2_all_C" in runs:
+        cal = runs[runs.method == "CALSAGOS"].groupby("host").mean(numeric_only=True)
+        restricted = cal.log_mass.between(14.7, 15.5) & cal.z.between(0.038, 0.575)
+        records = []
+        for sample, frame in [("All", cal), ("Restricted", cal[restricted])]:
+            for key in ["0.2_all", "0.5_all", "0.5_shared"]:
+                pairs = frame[key + "_pairs"].sum()
+                record = dict(sample=sample, hosts=len(frame), rule=key)
+                for metric in ["C", "P", "F1"]:
+                    # Each host has equal weight after averaging its repetitions.
+                    values = frame[key + "_" + metric]
+                    record[metric] = values.median()
+                    record[metric + "_mean"] = values.mean()
+                    record[metric + "_count"] = values.count()
+                record["no_shared_fraction"] = (
+                    frame[key + "_empty"].sum() / pairs if pairs else np.nan
+                )
+                records.append(record)
+        pd.DataFrame(records).to_csv(out / "calsagos_distance.csv", index=False)
 
-    Parameters:
-    - data (ndarray): 2D array where each row is a data point and each column is a feature.
-    - labels (ndarray): 1D array with cluster labels for each data point.
 
-    Returns:
-    - dunn_index (float): Computed Dunn Index.
-    """
-    unique_labels = np.unique(labels)
-    
-    if len(unique_labels) < 2:
-        raise ValueError("Dunn Index requires at least two clusters.")
+def radial_ratios(runs, satellites, out):
+    """Radial trend, averaging runs per satellite."""
+    if satellites.empty:
+        return pd.DataFrame()
+    keys = ["method", "host", "run"]
+    points = satellites.merge(runs[keys + ["ratio"]], on=keys, validate="many_to_one")
+    points = points.groupby(["method", "host", "satellite"], as_index=False)[
+        ["ratio", "radius"]
+    ].mean()
+    curves = []
+    for method, group in points.groupby("method"):
+        x, y = group.radius, group.ratio
+        if x.nunique() < 4 or y.nunique() < 2:
+            continue
+        # Evaluate on a fixed grid to avoid storing duplicate radii across runs.
+        radii = np.linspace(x.min(), x.max(), 150)
+        trend = lowess(y, x, frac=2 / 3, it=3, xvals=radii)
+        curves.append(
+            pd.DataFrame(
+                {
+                    "method": method,
+                    "radius": radii,
+                    "ratio": trend,
+                    "spearman": spearmanr(x, y).statistic,
+                }
+            )
+        )
+    if curves:
+        result = pd.concat(curves, ignore_index=True)
+        result.to_csv(out / "radial_count_ratio.csv", index=False)
+        return result
+    return pd.DataFrame()
 
-    # Calculate intra-cluster diameters (max pairwise distances within each cluster)
-    intra_cluster_diameters = []
-    for label in unique_labels:
-        cluster_points = data[labels == label]
-        if len(cluster_points) > 1:
-            distances = cdist(cluster_points, cluster_points)
-            diameter = np.max(distances)
-        else:
-            diameter = 0  # A single point has zero diameter
-        intra_cluster_diameters.append(diameter)
 
-    # Calculate inter-cluster distances (min pairwise distances between clusters)
-    inter_cluster_distances = []
-    for i, label_i in enumerate(unique_labels):
-        for j, label_j in enumerate(unique_labels):
-            if i >= j:  # Avoid duplicate pairs and self-pairs
-                continue
-            points_i = data[labels == label_i]
-            points_j = data[labels == label_j]
-            distances = cdist(points_i, points_j)
-            inter_cluster_distances.append(np.min(distances))
+def metric_correlations(runs, out):
+    """Compare internal and external indices using paired finite measurements."""
+    rows, within = [], []
+    for internal in ("SS", "CHI", "DBI"):
+        for external in ("ARI", "VM"):
+            pair = [internal, external]
+            data = runs.reindex(columns=["method", "host", *pair])
+            data = data.replace([np.inf, -np.inf], np.nan).dropna()
+            # Average only repetitions in which both scores are defined.
+            means = data.groupby(["method", "host"], sort=False, as_index=False)[pair].mean()
+            for scope, frame in [("hosts", means), ("host_runs", data)]:
+                for method in runs.method.unique():
+                    group = frame.loc[frame.method == method, pair]
+                    rows.append({
+                        "method": method, "scope": scope,
+                        "internal": internal, "external": external, "n": len(group),
+                        "pearson": group.corr(min_periods=3).iloc[0, 1],
+                        "spearman": group.corr(method="spearman", min_periods=3).iloc[0, 1],
+                    })
 
-    # Dunn Index: ratio of min inter-cluster distance to max intra-cluster diameter
-    min_inter_cluster_distance = np.min(inter_cluster_distances)
-    max_intra_cluster_diameter = np.max(intra_cluster_diameters)
+            # Within a host, compare only methods with both indices available.
+            groups = means.groupby("host")[pair]
+            counts = means.groupby("host").size()
+            values = pd.DataFrame({"methods": counts})
+            for stat in ("pearson", "spearman"):
+                if not means.empty:
+                    matrix = groups.corr(method=stat, min_periods=3)
+                    values[stat] = matrix.xs(internal, level=1)[external]
+                else:
+                    values[stat] = np.nan
+            within.append(values.reset_index().assign(internal=internal, external=external))
 
-    if max_intra_cluster_diameter == 0:
-        return np.inf  # Avoid division by zero, consider infinite Dunn Index
-    
-    return min_inter_cluster_distance / max_intra_cluster_diameter
+    by_method = pd.DataFrame(rows)
+    by_host = pd.concat(within, ignore_index=True)
+    by_method.to_csv(out / "metric_correlations.csv", index=False)
+    by_host.to_csv(out / "metric_correlations_by_host.csv", index=False)
+    return by_method, by_host
 
-def get_calinski_harabasz_index(data, labels):
-    """
-    Compute the Calinski-Harabasz Index for clustering.
 
-    Parameters:
-    - data (ndarray): 2D array where each row is a data point and each column is a feature.
-    - labels (array-like): Cluster labels for each data point.
-
-    Returns:
-    - float: Calinski-Harabasz Index.
-    """
-    unique_labels = np.unique(labels)
-    n_clusters = len(unique_labels)
-    n_samples = data.shape[0]
-    
-    # Overall mean
-    overall_mean = np.mean(data, axis=0)
-
-    # Initialize between-cluster and within-cluster dispersions
-    between_dispersion = 0
-    within_dispersion = 0
-
-    for label in unique_labels:
-        cluster_points = data[labels == label]
-        cluster_size = cluster_points.shape[0]
-        cluster_mean = np.mean(cluster_points, axis=0)
-        
-        # Between-cluster dispersion
-        between_dispersion += cluster_size * np.sum((cluster_mean - overall_mean) ** 2)
-        
-        # Within-cluster dispersion
-        within_dispersion += np.sum((cluster_points - cluster_mean) ** 2)
-    
-    # Calculate Calinski-Harabasz Index
-    numerator = between_dispersion / (n_clusters - 1)
-    denominator = within_dispersion / (n_samples - n_clusters)
-    return numerator / denominator
-
-def purity_score(true, predicted):
-    # Confusion matrix (contingency matrix)
-    cont_matrix = contingency_matrix(true, predicted)
-    
-    return np.sum(np.max(cont_matrix, axis=0)) / np.sum(cont_matrix)
-
-def compute_times(reported_results):
+def algorithm_correlations(runs, out):
+    """Compare algorithm rankings using the same means as the validation table."""
+    metrics = ["SS", "CHI", "DBI", "ARI", "VM"]
+    means = runs.reindex(columns=["method", *metrics]).groupby("method")[metrics].mean()
     rows = []
-
-    for method, alg in reported_results.items():
-        df_time = alg["time"].copy()
-
-        if isinstance(df_time, pd.Series):
-            df_time = df_time.to_frame()
-
-        if "Iteration" in df_time.columns:
-            df_time = df_time.drop(columns=["Iteration"])
-
-        df_time = df_time.apply(pd.to_numeric, errors="coerce")
-
-        # Each column = one full run over all galaxy clusters
-        run_totals = df_time.sum(axis=0, skipna=True).to_numpy()
-        run_totals = run_totals[~np.isnan(run_totals)]
-
-        # Each cell = one algorithm execution on one galaxy cluster
-        execution_times = df_time.to_numpy().ravel()
-        execution_times = execution_times[~np.isnan(execution_times)]
-
-        rows.append({
-            "Method": method,
-
-            # Total time of one full run over all clusters
-            "Run_Mean": np.mean(run_totals) if len(run_totals) > 0 else np.nan,
-            "Run_Std": np.std(run_totals) if len(run_totals) > 0 else np.nan,
-
-            # Time of one execution on one cluster
-            "Execution_Mean": np.mean(execution_times) if len(execution_times) > 0 else np.nan,
-            "Execution_Std": np.std(execution_times) if len(execution_times) > 0 else np.nan,
-
-            "Total_Time": np.sum(run_totals) if len(run_totals) > 0 else np.nan,
-
-            "Run_Summary": (
-                f"{np.mean(run_totals):.4f} ± {np.std(run_totals):.4f}"
-                if len(run_totals) > 0 else "nan ± nan"
-            ),
-
-            "Execution_Summary": (
-                f"{np.mean(execution_times):.4f} ± {np.std(execution_times):.4f}"
-                if len(execution_times) > 0 else "nan ± nan"
-            )
-        })
-
-    return pd.DataFrame(rows)
-
-def compute_performance_metric(reported_results, samples, metric_func):
-    results_dict = {}
-
-    for method, alg_report in reported_results.items():
-        #print(method)
-        executions = alg_report["executions"]
-        clustering_results = mdm.transpose_list_of_dfs(executions)
-
-        #print(clustering_results.keys())
-
-        cluster_metrics = {}
-
-        for galaxy_cluster in samples:
-            s = str(galaxy_cluster["firstHaloInFOFGroupId"].iloc[0])
-            results = clustering_results[s]
-
-            metric_clus = []
-
-            for exec in results.columns:
-                labels = results[exec].dropna().to_numpy(dtype=np.float64)
-                true_labels = galaxy_cluster["haloId"].to_numpy(dtype=np.float64)
-
-                assert len(labels) == len(true_labels), (
-                    f"Error in cluster {s} for method {method} due to length mismatch: "
-                    f"{len(labels)} vs {len(true_labels)}"
-                )
-
-                metric_clus.append(metric_func(true_labels, labels))
-
-            cluster_metrics[s] = metric_clus
-
-        df_method = pd.DataFrame(dict(cluster_metrics))
-        results_dict[method] = df_method
-
-    return results_dict
-
-def compute_clustering_metric(reported_results, samples, metric_func):
-
-    results_dict = {}
-
-    for method, alg_report in reported_results.items():
-        executions = alg_report["executions"]
-        clustering_results = mdm.transpose_list_of_dfs(executions)
-
-        cluster_metrics = {}
-
-        for galaxy_cluster in samples:
-            s = str(galaxy_cluster["firstHaloInFOFGroupId"].iloc[0])
-            results = clustering_results[s]
-
-            metric_clus = []
-
-            for exec in results.columns:
-                labels = results[exec].dropna().to_numpy(dtype=np.float64)
-                data = galaxy_cluster[["RA", "DEC"]].to_numpy(dtype=np.float64)
-
-                assert len(labels) == len(data), (
-                    f"Error in cluster {s} for method {method} due to length mismatch: "
-                    f"{len(labels)} vs {len(data)}"
-                )
-
-                try:
-                    score = metric_func(data, labels)
-                    metric_clus.append(score)
-                except ValueError:
-                    metric_clus.append(np.nan)
-
-            cluster_metrics[s] = metric_clus
-
-        df_method = pd.DataFrame(dict(cluster_metrics))
-        results_dict[method] = df_method
-
-    return results_dict
-
-def compute_spatial_metric(reported_results, samples, metric_func, x_label = "RA", y_label = "DEC", id_label = "haloId", clusterId_label = "firstHaloInFOFGroupId"):
-    
-    cluster_metrics = {}
-
-    for galaxy_cluster in samples:
-        s = str(galaxy_cluster[clusterId_label].iloc[0])
-        results = reported_results[s]
-
-        print(s)
-
-        metric_clus = []
-
-        for exec in results.columns:
-
-            labels = results[exec].dropna().to_numpy(dtype=np.float64)
-            true_labels = galaxy_cluster[id_label].to_numpy(dtype=np.float64)
-
-            data = galaxy_cluster[[x_label, y_label]].to_numpy(dtype=np.float64)
-
-            print(data.shape)
-            print(len(labels))
-
-            metric = metric_func(data, true_labels, labels)
-
-            metric_clus.append(metric)
-
-        cluster_metrics[s] = metric_clus
-
-    return cluster_metrics
-
-def compute_membership_metric(reported_results, samples, metric_func):
-
-    results_dict = {}
-
-    for method, alg_report in reported_results.items():
-        executions = alg_report["executions"]
-        clustering_results = mdm.transpose_list_of_dfs(executions)
-
-        cluster_metrics = {}
-
-        for galaxy_cluster in samples:
-
-            s = str(galaxy_cluster["firstHaloInFOFGroupId"].iloc[0])
-            results = clustering_results[s]
-
-            metric_clus = []
-
-            for exec in results.columns:
-
-                labels = results[exec].dropna().to_numpy(dtype=np.float64)
-                true_labels = galaxy_cluster["haloId"].to_numpy(dtype=np.float64)
-
-                metric = metric_func(true_labels, labels)
-
-                metric_clus.append(metric)
-
-            cluster_metrics[s] = metric_clus
-        
-        results_dict[method] = cluster_metrics
-    return results_dict
-
-def calculate_pred_gradient(matrix, mode, has_noise_row=True, is_partitioning=False):
-    arr = np.array(matrix)
-    rows, cols = arr.shape
-
-    try:
-        # Predicted substructures are stored by columns
-        actual_clusters = arr if is_partitioning else arr[:, 1:]
-
-        if mode == "all":
-            clean = actual_clusters
-
-        elif mode == "no-noise":
-            clean = actual_clusters[1:, :] if has_noise_row else actual_clusters
-
-        elif mode == "satellites":
-            start_row = 2 if has_noise_row else 1
-            clean = (
-                actual_clusters[start_row:, :]
-                if rows > start_row
-                else np.empty((0, actual_clusters.shape[1]))
-            )
-
-        elif mode == "center":
-            center_idx = 1 if has_noise_row else 0
-            clean = (
-                actual_clusters[center_idx:center_idx+1, :]
-                if rows > center_idx
-                else np.empty((0, actual_clusters.shape[1]))
-            )
-
-        else:
-            return [0.0] * 100
-
-        if clean.size == 0 or clean.shape[1] == 0:
-            return [0.0] * 100
-
-        thresholds = np.linspace(0, 1, 100)
-        gradients = []
-
-        for t in thresholds:
-            # Success per predicted substructure (column)
-            column_success = np.any(clean >= t, axis=0)
-            gradients.append(column_success.mean())
-
-        return gradients
-
-    except Exception:
-        return [0.0] * 100
-
-
-
-
-
-
-
-
+    for internal in metrics[:3]:
+        for external in metrics[3:]:
+            scores = means[[internal, external]].replace([np.inf, -np.inf], np.nan).dropna()
+            rows.append({
+                "internal": internal, "external": external, "methods": len(scores),
+                "pearson": scores.corr(min_periods=3).iloc[0, 1],
+                "spearman": scores.corr(method="spearman", min_periods=3).iloc[0, 1],
+            })
+    result = pd.DataFrame(rows)
+    result.to_csv(out / "algorithm_correlations.csv", index=False)
+    return result
+
+
+def host_folds(runs, seed=42):
+    """Keep all methods and repetitions of a host in the same test fold."""
+    from sklearn.model_selection import KFold
+
+    hosts = np.sort(runs.host.unique())
+    folds = pd.Series(0, index=hosts, name="fold")
+    if len(hosts) >= 3:
+        split = KFold(n_splits=min(10, len(hosts)), shuffle=True, random_state=seed)
+        for k, (_, test) in enumerate(split.split(hosts), 1):
+            folds.iloc[test] = k
+    return folds
+
+
+def host_regression(runs, out, internal="CHI", external="VM"):
+    """Fit each algorithm separately and score predictions on held-out hosts."""
+    from sklearn.linear_model import LinearRegression
+
+    if internal not in ("CHI", "SS", "DBI") or external not in ("ARI", "VM"):
+        raise ValueError("Choose CHI, SS or DBI and ARI or VM")
+    folds = host_folds(runs)
+    data = runs[["method", "host", internal, external]].replace([np.inf, -np.inf], np.nan)
+    points = data.dropna().groupby(["method", "host"], as_index=False)[[internal, external]].mean()
+    if internal == "CHI":
+        points = points.loc[points.CHI > 0].copy()
+    points["fold"] = points.host.map(folds)
+    points["fit_x"] = np.log10(points.CHI) if internal == "CHI" else points[internal]
+    points[["fitted", "prediction", "training_mean"]] = np.nan
+    rows = []
+    for method in runs.method.unique():
+        group = points.loc[points.method == method]
+        x, y = group[["fit_x"]], group[external]
+        rho = np.nan
+        if len(group) >= 3 and x.fit_x.nunique() > 1:
+            if y.nunique() > 1:
+                rho = spearmanr(group[internal], y).statistic
+            points.loc[group.index, "fitted"] = LinearRegression().fit(x, y).predict(x)
+            for fold in group.fold.unique():
+                test = group.fold == fold
+                if (~test).sum() < 2:
+                    continue
+                model = LinearRegression().fit(x[~test], y[~test])
+                points.loc[y[test].index, "prediction"] = model.predict(x[test])
+                points.loc[y[test].index, "training_mean"] = y[~test].mean()
+        valid = points.loc[group.index].dropna(subset=["prediction"])
+        mse = (valid.prediction - valid[external]).pow(2).mean()
+        baseline = (valid.training_mean - valid[external]).pow(2).mean()
+        rows.append(dict(method=method, hosts=len(group), tested=len(valid), spearman=rho,
+                         model_MSE=mse, baseline_MSE=baseline,
+                         reduction_pct=100 * (1 - mse / baseline) if baseline > 0 else np.nan))
+    summary = pd.DataFrame(rows).set_index("method")
+    points.to_csv(out / "host_predictions.csv", index=False)
+    summary.to_csv(out / "host_regression.csv")
+    return points, summary
+
+
+def selection_scores(runs, out):
+    """Compare internal selection rules with a training-only fixed choice per fold."""
+    metrics = ["SS", "CHI", "DBI", "ARI", "VM"]
+    means = runs.groupby(["host", "method"])[metrics].mean().replace([np.inf, -np.inf], np.nan)
+    folds = host_folds(runs)
+    methods = runs.method.unique()
+    scores = {k: means[k].unstack().reindex(columns=methods) for k in metrics}
+    # Tied winners receive equal weight. Missing internal scores cannot win.
+    winners = {}
+    for k in ("SS", "CHI", "DBI"):
+        quality = -scores[k] if k == "DBI" else scores[k]
+        winners[k] = quality.eq(quality.max(axis=1), axis=0)
+    results = []
+    for target in ("ARI", "VM"):
+        y = scores[target]
+        eligible = y.notna().all(axis=1)
+        for mask in winners.values():
+            eligible &= mask.any(axis=1)
+        y = y.loc[eligible]
+        if len(methods) < 2 or len(y) < 3:
+            continue
+        for fold in folds.loc[y.index].unique():
+            test = folds.loc[y.index] == fold
+            if test.all():
+                continue
+            best = y.loc[~test].mean().idxmax()
+            held = y.loc[test]
+            block = pd.DataFrame({"fold": fold, "target": target, "fixed_method": best,
+                                  "fixed": held[best], "random": held.mean(axis=1)})
+            for name, mask in winners.items():
+                block[name] = held.where(mask.loc[held.index]).mean(axis=1)
+            results.append(block.reset_index())
+    detail = pd.concat(results, ignore_index=True) if results else pd.DataFrame(
+        columns=["host", "fold", "target", "fixed_method", "fixed", "random", "SS", "CHI", "DBI"])
+    detail.to_csv(out / "selection_hosts.csv", index=False)
+    summary = detail.groupby("target")[["fixed", "random", "SS", "CHI", "DBI"]].mean().T
+    summary.to_csv(out / "selection_means.csv")
+    return detail, summary

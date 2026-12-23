@@ -9,7 +9,6 @@
 # -*- coding: utf-8 -*-
 import numpy as np
 import pandas as pd
-import scipy
 
 
 # aperture velocity dispersion of NFW model at R=r_vir
@@ -22,8 +21,8 @@ def sapovervv(c, anis=None):
         cfs = [0.270654, 0.362998, -0.312684, 0.0161601]
 
     lc = np.log10(c)
-    poly = cfs[0] + cfs[1] * lc + cfs[2] * (lc ** 2) + cfs[3] * (lc ** 3)
-    c2nfwapx = 10.0 ** poly
+    poly = cfs[0] + cfs[1] * lc + cfs[2] * (lc**2) + cfs[3] * (lc**3)
+    c2nfwapx = 10.0**poly
     sapovervv = 1.0 / np.sqrt(c2nfwapx)
     return sapovervv
 
@@ -68,6 +67,7 @@ def nfw_params(zave, sigmaap, cin, auth_i=None):
 
 # -----------------------------------------------------------
 
+
 # ************** sigma NFW profile by Biviano code: ********************
 # concentration parameter for LCDM
 # (Maccio, Dutton & van den Bosch 08, relaxed halos, WMAP5, Delta=200)
@@ -85,7 +85,7 @@ def cofmvir(mvir, auth):
         slope = -0.094
         norm = 9.35
 
-    cofmvir = norm * (mvir ** slope)
+    cofmvir = norm * (mvir**slope)
     return cofmvir
 
 
@@ -99,8 +99,8 @@ def sapovervv(c, anis=None):
         cfs = [0.270654, 0.362998, -0.312684, 0.0161601]
 
     lc = np.log10(c)
-    poly = cfs[0] + cfs[1] * lc + cfs[2] * (lc ** 2) + cfs[3] * (lc ** 3)
-    c2nfwapx = 10.0 ** poly
+    poly = cfs[0] + cfs[1] * lc + cfs[2] * (lc**2) + cfs[3] * (lc**3)
+    c2nfwapx = 10.0**poly
     sapovervv = 1.0 / np.sqrt(c2nfwapx)
     return sapovervv
 
@@ -124,14 +124,14 @@ def siglosnfwml1(x):
     poly = (
         cfs[0]
         + cfs[1] * lx
-        + cfs[2] * (lx ** 2)
-        + cfs[3] * (lx ** 3)
-        + cfs[4] * (lx ** 4)
-        + cfs[5] * (lx ** 5)
-        + cfs[6] * (lx ** 6)
-        + cfs[7] * (lx ** 7)
+        + cfs[2] * (lx**2)
+        + cfs[3] * (lx**3)
+        + cfs[4] * (lx**4)
+        + cfs[5] * (lx**5)
+        + cfs[6] * (lx**6)
+        + cfs[7] * (lx**7)
     )
-    siglosnfwml1 = 10.0 ** poly
+    siglosnfwml1 = 10.0**poly
     return siglosnfwml1
 
 
@@ -236,6 +236,7 @@ def sigma_proj_en(Rxy, Vz, Nbins=None, ddof=None):
 
 # -------------------------------------------
 
+
 # ------------ group size: as the average of mutual distance ----------------
 def elements_below_diag_matriz_NN(matriz):
     elements = []
@@ -271,6 +272,7 @@ def size_group_mutualdistance_2D(xy):
 
 
 # ---------------------------------------------------------------------------
+
 
 # Local Regression (LOESS) estimation routine.
 def loc_eval(x, b):
@@ -338,11 +340,10 @@ def loess(xvals, yvals, alpha, poly_degree=1, n=None, m=None):
     # Generate design matrix based on poly_degree.
     xcols = [np.ones_like(xvals)]
     for j in range(1, (poly_degree + 1)):
-        xcols.append([i ** j for i in xvals])
+        xcols.append([i**j for i in xvals])
     X = np.vstack(xcols).T
 
     for i in v:
-
         iterpos = i[0]
         iterval = i[1]
 
@@ -395,8 +396,7 @@ def loess(xvals, yvals, alpha, poly_degree=1, n=None, m=None):
         evalDF = pd.concat([evalDF, iterDF2])
 
     # Reset indicies for returned DataFrames.
-    locsDF.reset_index(inplace=True)
-    locsDF.drop("index", axis=1, inplace=True)
+    locsDF = locsDF.reset_index(drop=True)
     locsDF["est"] = 0
     evalDF["est"] = 0
     locsDF = locsDF[
@@ -414,8 +414,7 @@ def loess(xvals, yvals, alpha, poly_degree=1, n=None, m=None):
     ]
 
     # Reset index for evalDF.
-    evalDF.reset_index(inplace=True)
-    evalDF.drop("index", axis=1, inplace=True)
+    evalDF = evalDF.reset_index(drop=True)
     evalDF = evalDF[["loc", "est", "v", "b", "g"]]
 
     return (locsDF, evalDF)
