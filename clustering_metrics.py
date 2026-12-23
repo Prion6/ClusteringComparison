@@ -1,4 +1,4 @@
-"""Recovery diagnostics. Rows are reference satellites, columns are predictions."""
+"""Evaluate individual host fits, summarize recovery and compare validation scores."""
 
 import numpy as np
 import pandas as pd
@@ -12,7 +12,28 @@ from sklearn import metrics
 
 
 def validation(host, labels):
-    """External scores exclude only original central galaxies. Internal scores use all rows."""
+    """Measure external agreement, spatial structure and photometric differences.
+
+    Parameters
+    ----------
+    host : dict
+        Evaluation record with truth, xy in degrees and g and r magnitudes.
+    labels : ndarray, shape (N,)
+        Predicted groups aligned with host galaxies.
+
+    Returns
+    -------
+    row : dict
+        Defined ARI, VM, SS, CHI, DBI and two-sample KS statistics. Missing keys
+        indicate insufficient data.
+
+    Notes
+    -----
+    ARI and V-measure exclude reference central galaxies. Spatial metrics use every
+    row when there are between 2 and N − 1 distinct labels. KS tests compare
+    reference satellites with non-noise predictions and require three finite values
+    per sample.
+    """
     keep = host["truth"] != host.get("reference_flags", DEFAULT_FLAGS)["central"]
     row = {}
     if keep.any():
@@ -32,7 +53,36 @@ def validation(host, labels):
 
 
 def evaluate(host, labels, method, *, allow_noise_match=True):
-    """Score one host-run. Never drop contaminants from predicted group sizes."""
+    """Score a single host, algorithm and repetition.
+
+    Parameters
+    ----------
+    host : dict
+        Host prepared with evaluation enabled, including positions, physical scales,
+        truth and magnitudes.
+    labels : ndarray, shape (N,)
+        Predictions in catalogue order, including contaminants.
+    method : str
+        Method name controlling additional DS+ and CALSAGOS comparisons.
+    allow_noise_match : bool, optional
+        Permit a noise partner when maximizing membership F1 per satellite.
+
+    Returns
+    -------
+    row : dict
+        Host metrics. Threshold fractions are percentages. The count ratio is undefined
+        without reference satellites.
+    satellites : list of dict
+        Satellite ID, radius in units of R200, best F1, offset in Mpc, fragment count
+        and selected partner per reference satellite.
+
+    Notes
+    -----
+    For detection, maximize each metric independently down each prediction column. A
+    reference may qualify several predictions. For satellite recovery, maximize
+    across each reference row. DS+ additionally counts recovered galaxies. CALSAGOS
+    uses a separate distance assignment.
+    """
     pairs = calculate_overlap_metrics(
         host["xy"], host["truth"], labels, details=True,
         prediction_flags=host.get("prediction_flags", DEFAULT_FLAGS),
@@ -44,6 +94,7 @@ def evaluate(host, labels, method, *, allow_noise_match=True):
     nr, npred = len(refs), len(preds)
     row = validation(host, labels)
     row.update(n_ref=nr, n_pred=npred, ratio=npred / nr if nr else np.nan)
+    # Each prediction selects its own best satellite separately for each statistic.
     for name, matrix in [("member", member), ("area", area)]:
         for metric, best in zip(("C", "P", "F1"), matrix.max(axis=1, initial=0)):
             for t in (0.8, 0.5):
@@ -51,6 +102,7 @@ def evaluate(host, labels, method, *, allow_noise_match=True):
                     100 * np.count_nonzero(best >= t) / max(1, npred)
                 )
     f1 = member[2]
+    # Convert projected degrees to Mpc before normalizing by the host radius.
     radius = np.linalg.norm(rc - host["center"], axis=1) * host["scale"] / host["r200"]
     # Noise can win a best match but does not count as a detection.
     high, matches = membership_pairs(host, labels, a, rc, {}, allow_noise_match=allow_noise_match)
@@ -96,7 +148,29 @@ def evaluate(host, labels, method, *, allow_noise_match=True):
 
 
 def summarize(runs, props, out):
-    """One observation per valid host-run, except the literature comparisons."""
+    """Export sample properties, validation tables and recovery summaries.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        One row per host, method and repetition, including mass and richness bins.
+        Missing validation columns are added in place as NaN.
+    props : pandas.DataFrame
+        Host properties including log mass, R200 in Mpc and redshift.
+    out : pathlib.Path
+        Existing destination for CSV tables.
+
+    Returns
+    -------
+    None
+        Writes tables to disk.
+
+    Notes
+    -----
+    Counts exclude undefined scores. Internal indices use population standard
+    deviations. Other dispersions use sample standard deviations. DS+ and CALSAGOS
+    comparisons average repetitions within hosts first.
+    """
     props[["log_mass", "r200", "z", "richness", "satellites"]].describe().to_csv(
         out / "sample.csv"
     )
@@ -105,6 +179,7 @@ def summarize(runs, props, out):
             runs[metric] = np.nan
 
     def table(name, columns, groups=None):
+        """Write per-method means, dispersions and valid counts by optional strata."""
         data = runs.groupby(["method"] + (groups or []), sort=False)[columns].agg(
             ["mean", "std", "count"]
         )
@@ -152,10 +227,32 @@ def summarize(runs, props, out):
 
 
 def radial_ratios(runs, satellites, out):
-    """Radial trend, averaging runs per satellite."""
+    """Smooth the host count ratio against individual satellite radii.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        Host, method, run and predicted-to-reference count ratio.
+    satellites : pandas.DataFrame
+        Satellite records with the same keys and projected radius in R200 units.
+    out : pathlib.Path
+        Destination for radial_count_ratio.csv when curves exist.
+
+    Returns
+    -------
+    curves : pandas.DataFrame
+        Smoothed values on 150 radii per eligible method and the Spearman coefficient on
+        the underlying points. Empty if no curve qualifies.
+
+    Notes
+    -----
+    A host contributes one point for each reference satellite after averaging runs.
+    The common host ratio is not a local count within a radial shell.
+    """
     if satellites.empty:
         return pd.DataFrame()
     keys = ["method", "host", "run"]
+    # A host ratio repeats once per satellite. Hosts with no satellites contribute no rows.
     points = satellites.merge(runs[keys + ["ratio"]], on=keys, validate="many_to_one")
     points = points.groupby(["method", "host", "satellite"], as_index=False)[
         ["ratio", "radius"]
@@ -186,7 +283,29 @@ def radial_ratios(runs, satellites, out):
 
 
 def metric_correlations(runs, out):
-    """Compare internal and external indices using paired finite measurements."""
+    """Compare paired internal and external scores at three levels.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        Host and method IDs with SS, CHI, DBI, ARI and VM per repetition.
+    out : pathlib.Path
+        Directory for method and host correlation tables.
+
+    Returns
+    -------
+    by_method : pandas.DataFrame
+        Pearson and Spearman coefficients by method across host averages and across
+        individual repetitions.
+    by_host : pandas.DataFrame
+        Correlations across available methods within each host.
+
+    Notes
+    -----
+    Only finite pairs from the same repetition enter a host mean. Fewer than three
+    pairs or constant scores give undefined correlations. DBI retains its original
+    direction.
+    """
     rows, within = [], []
     for internal in ("SS", "CHI", "DBI"):
         for external in ("ARI", "VM"):
@@ -225,7 +344,21 @@ def metric_correlations(runs, out):
 
 
 def algorithm_correlations(runs, out):
-    """Compare algorithm rankings using the same means as the validation table."""
+    """Correlate validation means across algorithms.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        One validation record per host, method and repetition.
+    out : pathlib.Path
+        Destination for algorithm_correlations.csv.
+
+    Returns
+    -------
+    result : pandas.DataFrame
+        Method count and both correlations for each internal and external pair. Each
+        method contributes one mean per score.
+    """
     metrics = ["SS", "CHI", "DBI", "ARI", "VM"]
     means = runs.reindex(columns=["method", *metrics]).groupby("method")[metrics].mean()
     rows = []
@@ -243,7 +376,21 @@ def algorithm_correlations(runs, out):
 
 
 def host_folds(runs, seed=42):
-    """Keep all methods and repetitions of a host in the same test fold."""
+    """Assign every repetition of a host to the same validation fold.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        Rows with a host column. Distinct host IDs are sorted before shuffling.
+    seed : int, optional
+        Random state for the shuffled split.
+
+    Returns
+    -------
+    folds : pandas.Series
+        Host-indexed fold numbers starting at one. At most ten folds are used. Zero
+        indicates fewer than three hosts.
+    """
     from sklearn.model_selection import KFold
 
     hosts = np.sort(runs.host.unique())
@@ -256,7 +403,34 @@ def host_folds(runs, seed=42):
 
 
 def host_regression(runs, out, internal="CHI", external="VM"):
-    """Fit each algorithm separately and score predictions on held-out hosts."""
+    """Evaluate a single-predictor regression separately for each algorithm.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        Host-run scores with method, host and the selected metric pair.
+    out : pathlib.Path
+        Destination for host_predictions.csv and host_regression.csv.
+    internal : str, optional
+        CHI, SS or DBI. CHI must be positive and uses a log10 transform.
+    external : str, optional
+        Target score ARI or VM.
+
+    Returns
+    -------
+    points : pandas.DataFrame
+        Paired host means, fold, predictor, descriptive fit, held-out prediction and
+        training mean.
+    summary : pandas.DataFrame
+        Valid and tested counts, Spearman correlation, model and baseline mean squared
+        errors, and percentage error reduction.
+
+    Notes
+    -----
+    The line fitted on all hosts is descriptive. Only held-out predictions enter the
+    error comparison. Positive reduction indicates improvement over the training
+    mean. Predictions are unconstrained.
+    """
     from sklearn.linear_model import LinearRegression
 
     if internal not in ("CHI", "SS", "DBI") or external not in ("ARI", "VM"):
@@ -298,7 +472,30 @@ def host_regression(runs, out, internal="CHI", external="VM"):
 
 
 def selection_scores(runs, out):
-    """Compare internal selection rules with a training-only fixed choice per fold."""
+    """Compare per-host method selection with a fixed training-fold choice.
+
+    Parameters
+    ----------
+    runs : pandas.DataFrame
+        Host-run validation scores with algorithm names and host IDs.
+    out : pathlib.Path
+        Destination for selection_hosts.csv and selection_means.csv.
+
+    Returns
+    -------
+    detail : pandas.DataFrame
+        Held-out scores by host and target for the fixed method, uniform random
+        expectation and three internal selection rules.
+    summary : pandas.DataFrame
+        Mean external score by selection rule and target.
+
+    Notes
+    -----
+    Average runs before selecting. Maximize SS or CHI and minimize DBI. Tied
+    internal winners share weight. Each eligible host needs all method scores for
+    the target and a candidate for every rule. Select the fixed winner separately
+    for each target on training hosts.
+    """
     metrics = ["SS", "CHI", "DBI", "ARI", "VM"]
     means = runs.groupby(["host", "method"])[metrics].mean().replace([np.inf, -np.inf], np.nan)
     folds = host_folds(runs)

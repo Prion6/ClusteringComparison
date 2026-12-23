@@ -7,12 +7,28 @@
 #   Full Text: https://github.com/josegit88/MilaDS/blob/main/LICENSE
 
 # -*- coding: utf-8 -*-
+"""MilaDS helpers for NFW scaling, projected dispersion and local regression."""
+
 import numpy as np
 import pandas as pd
 
 
 # aperture velocity dispersion of NFW model at R=r_vir
 def sapovervv(c, anis=None):
+    """Evaluate the NFW aperture-to-virial velocity ratio.
+
+    Parameters
+    ----------
+    c : float or ndarray
+        Positive concentration.
+    anis : str or None, optional
+        None for isotropic coefficients or ML for the anisotropic fit.
+
+    Returns
+    -------
+    ratio : float or ndarray
+        Dimensionless dispersion divided by virial speed.
+    """
     if anis == None:
         anis = "isotropic"
         cfs = [0.344165, 0.312747, -0.336547, 0.0390675]
@@ -29,20 +45,23 @@ def sapovervv(c, anis=None):
 
 # general params of the cluster: V200, r200, M200
 def nfw_params(zave, sigmaap, cin, auth_i=None):
-    """
-    halo data params
+    """Estimate virial scales from aperture dispersion.
 
-    Input:
+    Parameters
+    ----------
+    zave : float
+        Mean cluster redshift.
+    sigmaap : float
+        Aperture dispersion in km/s.
+    cin : float
+        Input NFW concentration.
+    auth_i : str, optional
+        Legacy argument retained by the upstream interface.
 
-    zave is the average redshift of the cluster
-    sigmaap is the aperture velocity dispersion within r200
-    cin is a guess for the NFW M(r) concentration
-
-    r200 keyword if set, is used (in kpc)
-
-    Output:
-
-    Vvir[km/s], rvir[kpc],  Mvir[Msun]
+    Returns
+    -------
+    scales : ndarray, shape (3,)
+        V200 in km/s, R200 in kpc and M200 in solar masses.
     """
 
     grav = 43.0  # gravitational constant
@@ -73,6 +92,20 @@ def nfw_params(zave, sigmaap, cin, auth_i=None):
 # (Maccio, Dutton & van den Bosch 08, relaxed halos, WMAP5, Delta=200)
 # (Maccio, Dutton & van den Bosch 08, relaxed halos, WMAP5, Delta=95)
 def cofmvir(mvir, auth):
+    """Evaluate the concentration power law for a selected mass convention.
+
+    Parameters
+    ----------
+    mvir : float
+        Virial mass in units of 10¹² solar masses.
+    auth : str
+        MDvdB200 or MDvdB coefficient set.
+
+    Returns
+    -------
+    concentration : float
+        Dimensionless concentration.
+    """
     if auth == "MDvdB200":
         # print("caso 1")
         ref = "MDvdB200"
@@ -91,6 +124,20 @@ def cofmvir(mvir, auth):
 
 # aperture velocity dispersion of NFW model at R=r_vir
 def sapovervv(c, anis=None):
+    """Evaluate the NFW aperture-to-virial velocity ratio.
+
+    Parameters
+    ----------
+    c : float or ndarray
+        Positive concentration.
+    anis : str or None, optional
+        None for isotropic coefficients or ML for the anisotropic fit.
+
+    Returns
+    -------
+    ratio : float or ndarray
+        Dimensionless dispersion divided by virial speed.
+    """
     if anis == None:
         anis = "isotropic"
         cfs = [0.344165, 0.312747, -0.336547, 0.0390675]
@@ -107,8 +154,17 @@ def sapovervv(c, anis=None):
 
 # sigma_los approx for NFW with ML anisotropy with radius r_a= 1 a
 def siglosnfwml1(x):
-    """
-    x: value to valuate projected velocity dispersion profile
+    """Approximate the NFW projected dispersion profile.
+
+    Parameters
+    ----------
+    x : float or ndarray
+        Positive projected radius in scale-radius units.
+
+    Returns
+    -------
+    profile : float or ndarray
+        Dimensionless fitted velocity dispersion.
     """
     lx = np.log10(x)
     cfs = [
@@ -137,6 +193,22 @@ def siglosnfwml1(x):
 
 # NFW mass function
 def massnfw(x, a, rvir):
+    """Normalize the enclosed NFW mass to the virial mass.
+
+    Parameters
+    ----------
+    x : float or ndarray
+        Evaluation radius.
+    a : float
+        Scale radius in the same units.
+    rvir : float
+        Virial radius in the same units.
+
+    Returns
+    -------
+    fraction : float or ndarray
+        Enclosed mass divided by mass at rvir.
+    """
     massnfw = (np.log(1.0 + x / a) - x / (x + a)) / (
         np.log(1.0 + rvir / a) - rvir / (rvir + a)
     )
@@ -144,21 +216,27 @@ def massnfw(x, a, rvir):
 
 
 def nfwvdp_proj(zave, sigmaap, cin, rrv, r200=None, auth_i=None):
-    """
-    VDP from NFW M(r) and given beta(r)
+    """Estimate projected velocity dispersion relative to aperture dispersion.
 
-    Input:
+    Parameters
+    ----------
+    zave : float
+        Mean redshift.
+    sigmaap : float
+        Aperture velocity dispersion in km/s.
+    cin : float
+        Initial concentration.
+    rrv : float or ndarray
+        Projected radii in units of R200.
+    r200 : float, optional
+        Known R200 in kpc. Otherwise infer it from the velocity scale.
+    auth_i : str, optional
+        Concentration relation, default MDvdB200.
 
-    zave is the average redshift of the cluster
-    sigmaap is the aperture velocity dispersion within r200
-    cin is a guess for the NFW M(r) concentration
-    rrv are the radii in units of r200 where to compute the VDP
-
-    r200 keyword if set, is used (in kpc)
-
-    Output:
-
-    vdp is the VDP in units of sigmaap
+    Returns
+    -------
+    profile : float or ndarray
+        Dimensionless projected dispersion at the requested radii.
     """
 
     grav = 43.0  # gravitational constant
@@ -207,8 +285,28 @@ def nfwvdp_proj(zave, sigmaap, cin, rrv, r200=None, auth_i=None):
 
 # ----- sigma projected profile, equal number: ------
 def sigma_proj_en(Rxy, Vz, Nbins=None, ddof=None):
-    """
-    projected velocity dispertion profile, in equal width bins
+    """Measure the dispersion profile in consecutive radial blocks.
+
+    Parameters
+    ----------
+    Rxy : array_like, shape (N,)
+        Projected distances in kpc.
+    Vz : array_like, shape (N,)
+        Line-of-sight velocities in km/s.
+    Nbins : int, optional
+        Divisor setting the block size to floor(N / Nbins), default 5.
+    ddof : int, optional
+        Degrees of freedom subtracted in each standard deviation.
+
+    Returns
+    -------
+    profile : ndarray, shape (B, 2)
+        Mean radius and velocity standard deviation per emitted block.
+
+    Notes
+    -----
+    The loop uses right boundaries strictly below N. A final block ending exactly at
+    N is omitted by this implementation.
     """
     Nbins = 5 if Nbins is None else Nbins
     ddof = 0 if ddof is None else ddof
@@ -239,6 +337,18 @@ def sigma_proj_en(Rxy, Vz, Nbins=None, ddof=None):
 
 # ------------ group size: as the average of mutual distance ----------------
 def elements_below_diag_matriz_NN(matriz):
+    """Extract each unordered pair from a symmetric matrix once.
+
+    Parameters
+    ----------
+    matriz : ndarray, shape (N, N)
+        Pairwise measurements.
+
+    Returns
+    -------
+    elements : ndarray
+        Strict lower triangle in row order, excluding self-pairs.
+    """
     elements = []
     for x in range(len(matriz[0])):
         for y in range(x):
@@ -248,17 +358,24 @@ def elements_below_diag_matriz_NN(matriz):
 
 
 def size_group_mutualdistance_2D(xy):
-    """
-    Estimate the size of a distribution of galaxies as the
-    average of mutual distance. Fot this in necessary to
-    introduce a 2D array with the values of xy positions
+    """Estimate group size from mean pairwise distance.
+
+    Parameters
+    ----------
+    xy : ndarray, shape (N, 2)
+        Positions in a common planar unit.
+
+    Returns
+    -------
+    size : float
+        Mean distance between distinct galaxies in the input unit.
     """
 
     Ngal = len(xy)
 
     matriz_Rij = np.zeros((Ngal, Ngal))
 
-    # calculo de las distancias mutuas:
+    # Compute pairwise projected distances before averaging the lower triangle.
     for ii in range(Ngal):
         # ii = 0
         dist_to_glx_i = np.sqrt(
@@ -276,10 +393,19 @@ def size_group_mutualdistance_2D(xy):
 
 # Local Regression (LOESS) estimation routine.
 def loc_eval(x, b):
-    """
-    Evaluate `x` using locally-weighted regression parameters.
-    Degree of polynomial used in loess is inferred from b. `x`
-    is assumed to be a scalar.
+    """Evaluate a local polynomial at one coordinate.
+
+    Parameters
+    ----------
+    x : float
+        Evaluation coordinate.
+    b : array_like
+        Coefficients ordered from constant term to highest power.
+
+    Returns
+    -------
+    estimate : float
+        Polynomial value at x.
     """
     loc_est = 0
     for i in enumerate(b):
@@ -288,26 +414,27 @@ def loc_eval(x, b):
 
 
 def loess(xvals, yvals, alpha, poly_degree=1, n=None, m=None):
-    """
-    Perform locally-weighted regression on xvals & yvals.
-    Variables used inside `loess` function:
+    """Fit weighted local polynomials on an evaluation grid.
 
-        n         => number of data points in xvals
-        m         => nbr of LOESS evaluation points
-        q         => number of data points used for each
-                     locally-weighted regression
-        v         => x-value locations for evaluating LOESS
-        locsDF    => contains local regression details for each
-                     location v
-        evalDF    => contains actual LOESS output for each v
-        X         => n-by-(poly_degree+1) design matrix
-        W         => n-by-n diagonal weight matrix for each
-                     local regression
-        y         => yvals
-        b         => local regression coefficient estimates.
-                     b = `(X^T*W*X)^-1*X^T*W*y`. Note that `@`
-                     replaces `np.dot` in recent numpy versions.
-        local_est => response for local regression
+    Parameters
+    ----------
+    xvals, yvals : array_like, shape (N,)
+        Predictor and response. DS+ supplies log radius and log dispersion.
+    alpha : float
+        Span used to choose the local distance scale.
+    poly_degree : int, optional
+        Polynomial degree, default 1.
+    n : int, optional
+        Number of input points, inferred from xvals by default.
+    m : int, optional
+        Grid size, default n + 1.
+
+    Returns
+    -------
+    locations : pandas.DataFrame
+        Distances and weights for local fits.
+    estimates : pandas.DataFrame
+        Grid coordinates v, coefficients b and fitted values g.
     """
     # Sort dataset by xvals.
     all_data = sorted(zip(xvals, yvals), key=lambda x: x[0])

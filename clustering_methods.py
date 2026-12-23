@@ -1,4 +1,4 @@
-"""Direct fits. All methods return one integer label per input row."""
+"""Fit one host at a time and restore integer predictions to catalogue order."""
 
 import random
 from time import perf_counter
@@ -51,7 +51,28 @@ SHORT = dict(
 
 
 def partition(xy, method, seed):
-    """Compute the knee on actual k values, including the upper bound."""
+    """Choose a cluster count by the elbow criterion and refit the partition.
+
+    Parameters
+    ----------
+    xy : ndarray, shape (N, 2)
+        Right ascension and declination in degrees.
+    method : str
+        K-means or Agglomerative Clustering.
+    seed : int
+        Random state for every K-means candidate and the final fit.
+
+    Returns
+    -------
+    labels : ndarray, shape (N,)
+        Cluster numbers in input order.
+
+    Notes
+    -----
+    Search from one through floor(N / 10). K-means uses inertia. Ward uses the sum
+    of unsquared distances to the fitted centroids. A missing knee selects one
+    group.
+    """
     ks = range(1, len(xy) // 10 + 1)
     scores = []
 
@@ -80,7 +101,27 @@ def partition(xy, method, seed):
 
 
 def restore(ids, labels, n):
-    """Both astronomical implementations can return rows in group order."""
+    """Undo a permutation returned by an astronomical algorithm.
+
+    Parameters
+    ----------
+    ids : array_like, shape (N,)
+        Original zero-based row numbers in returned order.
+    labels : array_like, shape (N,)
+        Group assignments paired with ids.
+    n : int
+        Expected number of galaxies.
+
+    Returns
+    -------
+    ordered : ndarray, shape (N,)
+        Integer labels indexed by original row number.
+
+    Raises
+    ------
+    ValueError
+        If the returned indices are not a permutation of range(n).
+    """
     ids = np.asarray(ids, dtype=float)
     if not np.array_equal(np.sort(ids), np.arange(n)):
         raise ValueError("Invalid returned galaxy indices")
@@ -90,12 +131,37 @@ def restore(ids, labels, n):
 
 
 def astronomical(host, method, seed, nsims):
+    """Prepare physical inputs for DS+ or run the two CALSAGOS stages.
+
+    Parameters
+    ----------
+    host : dict
+        Record from host_arrays with degrees, redshifts, Mpc per degree and R200 in Mpc.
+    method : str
+        DS+ or CALSAGOS.
+    seed : int
+        Seed applied to both Python and NumPy process-wide random generators.
+    nsims : int
+        Number of Monte Carlo simulations per DS+ candidate.
+
+    Returns
+    -------
+    labels : ndarray, shape (N,)
+        Reordered native predictions. Noise is −1 and a designated central is −2.
+
+    Notes
+    -----
+    DS+ uses projected kpc and rest-frame km/s. CLUMBERI members determine the
+    CALSAGOS neighbour scale. LAGASU receives the full host and an angular R200. Its
+    mixture fits use internal fixed random states.
+    """
     from calsagos import clumberi, lagasu, utils
     from ds_plus.milaDS import DSp_groups
 
     ra, dec = host["xy"].T
     z = host["redshifts"]
     n = len(z)
+    # DS+ draws normal velocities with NumPy and samples indices with Python.
     random.seed(seed)
     np.random.seed(seed)
     if method == "DS+":
@@ -106,10 +172,12 @@ def astronomical(host, method, seed, nsims):
         )
         return restore(allocation[:, 0], allocation[:, 8], n)
     ids = np.arange(n)
+    # Both mixture stages use this value as an exclusive component bound.
     cuts = n // 10
     members = clumberi.clumberi(ids, ra, dec, z, host["z"], *host["center"], cuts)
     distances = utils.calc_knn_galaxy_distance(members[1], members[2], 4)[0]
     eps = utils.best_eps_dbscan(np.arange(len(distances)), np.asarray(distances, float))
+    # Only the neighbour scale comes from the member subset. Keep the full host here.
     output = lagasu.lagasu(
         ids,
         ra,
@@ -133,7 +201,29 @@ def astronomical(host, method, seed, nsims):
 
 
 def fit(host, method, seed, nsims=1000):
-    """Only DS+ and CALSAGOS receive redshift information."""
+    """Dispatch one host and one repetition to a supported method.
+
+    Parameters
+    ----------
+    host : dict
+        Host record from host_arrays. General methods use only xy in degrees.
+    method : str
+        One of the names in METHODS.
+    seed : int
+        Random state for methods accepting a seed.
+    nsims : int, optional
+        DS+ simulations per candidate. Other methods ignore this count.
+
+    Returns
+    -------
+    labels : ndarray, shape (N,)
+        Native group IDs aligned with the input galaxies.
+
+    Raises
+    ------
+    ValueError
+        If the method is unknown.
+    """
     x = host["xy"]
     if method in ("DS+", "CALSAGOS"):
         with redirect_stdout(StringIO()):
@@ -160,10 +250,32 @@ def fit(host, method, seed, nsims=1000):
 
 
 def fit_host(job):
+    """Run all repetitions for a host and record elapsed seconds.
+
+    Parameters
+    ----------
+    job : tuple
+        Host record, method name, repetition count, base seed and DS+ simulation count,
+        in that order.
+
+    Returns
+    -------
+    predictions : ndarray, shape (R, N)
+        One row per repetition and one column per galaxy.
+    seconds : list of float
+        Wall time for each call to fit, including parameter selection.
+
+    Notes
+    -----
+    The seed coordinates include the method position in METHODS. Reordering that
+    tuple changes the streams. Worker scheduling does not enter seed derivation.
+    Repeated partitions can be identical.
+    """
     host, method, runs, seed, nsims = job
     predictions = []
     seconds = []
     for i in range(runs):
+        # Use host identity rather than queue position to keep jobs reproducible.
         state = int(
             np.random.SeedSequence(
                 [seed, host["id"], METHODS.index(method), i]

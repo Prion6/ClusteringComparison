@@ -3,6 +3,8 @@
 # the kinemactic properties of the cluster
 
 # - section dedicated to importing python modules
+"""CALSAGOS peculiar velocities and bootstrap dispersion uncertainties."""
+
 import numpy as np
 
 # Section dedicated to importing the modules from astropy
@@ -23,28 +25,19 @@ c = c_value / 1000.0
 
 
 def calc_peculiar_velocity(redshift_array, cluster_redshift):
-    """calsagos.cluster_kinematics.calc_peculiar_velocity(redshift_array, cluster_redshift)
+    """Convert galaxy redshifts to velocities relative to a cluster.
 
-    This function was developed by P. Cerulo (28/11/2015)
+    Parameters
+    ----------
+    redshift_array : ndarray, shape (N,)
+        Galaxy redshifts.
+    cluster_redshift : float
+        Cluster redshift.
 
-        Function that estimates peculiar velocities from
-    redshift (as in Harrison 1974)
-
-        :param redshift_array: array with redshift of
-        galaxies in the region of a cluster
-    :param cluster_redshift: central redshift of
-        a galaxy cluster
-
-        :type redshift_array: array
-    :type cluster_redshift: int, float
-
-    :returns: peculiar velocity of galaxies
-        :rtype: array
-
-    .. note::
-
-        The returned velocity is in km/s
-
+    Returns
+    -------
+    velocities : ndarray, shape (N,)
+        Peculiar velocities in km/s with −99.9 for nonpositive redshifts.
     """
 
     # -- define output quantities
@@ -71,41 +64,21 @@ def calc_peculiar_velocity(redshift_array, cluster_redshift):
 def calc_clumberi_cluster_velocity_dispersion_error(
     input_redshift_array, starting_redshift, n_bootstrap
 ):
-    """cluster_kinematics.calc_clumberi_cluster_velocity_dispersion_error(input_redshift_array, starting_redshift, n_bootstrap)
+    """Bootstrap the uncertainty of a biweight velocity dispersion.
 
-    This function was developed by D. Olave-Rojas (03/07/2021)
+    Parameters
+    ----------
+    input_redshift_array : ndarray, shape (N,)
+        Member redshifts.
+    starting_redshift : float
+        Cluster redshift for the velocity transformation.
+    n_bootstrap : int
+        Number of samples drawn with replacement.
 
-    Funcion that estimates the uncertainty on
-    cluster velocity dispersion using a
-    boostrap technique
-
-    We recomend the user use this function
-    when cluster members are selected by
-    using CLUMBERI
-
-        :param input_redshift_array: array with redshift
-        of spectroscopic members of a cluster
-    :param escape_velocity: escape velocity of
-        the cluster
-    :param starting_redshift: central redshift
-        of the galaxy cluster
-    :param n_boostrap: number of bootstrap
-        simulations
-
-        :type input_redshift_array: array
-    :type escape_velocity: int, float
-    :type starting_redshift: int, float
-    :type n_bootstrap: int
-
-    :returns: uncertainty on the cluster
-        velocity dispersion
-    :rtype: array
-
-    .. note::
-
-        The returned uncertainty on the velocity
-        dispersion is in km/s
-
+    Returns
+    -------
+    uncertainty : float
+        Half the difference between the 84th and 16th percentiles in km/s.
     """
 
     # -- removing all bad values in redshift array

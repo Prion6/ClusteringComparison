@@ -1,4 +1,4 @@
-"""Plot recovery diagnostics. All statistics use full eligible samples before display sampling."""
+"""Render benchmark figures and host inspections from aligned measurements."""
 
 import matplotlib.pyplot as plt
 from astropy import units as u
@@ -37,6 +37,22 @@ PLOTS = {
 
 
 def save(fig, out, n):
+    """Save a named figure in vector and raster formats.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Completed figure, left open for inline display.
+    out : pathlib.Path
+        Existing destination directory.
+    n : int
+        Key in PLOTS selecting the filename and export margins.
+
+    Returns
+    -------
+    None
+        Writes PDF and PNG files and sets the figure label.
+    """
     name = PLOTS[n]
     fig.savefig(
         out / (name + ".pdf"), dpi=350, bbox_inches=None if n in (4, 5, 7) else "tight",
@@ -47,7 +63,27 @@ def save(fig, out, n):
 
 
 def examples(out, hosts, keys):
-    """Show projected membership and the spherical R200 boundary, east to the left."""
+    """Show reference membership and the angular extent of R200.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    hosts : dict
+        Evaluation records keyed by host ID.
+    keys : sequence of int
+        Host IDs in panel order.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Right ascension decreases to the right. The dashed boundary follows spherical
+    offsets at R200 divided by the physical scale in Mpc per degree.
+    """
     palette = ["#007d75", "#b34e20", "#6055a5", "#0872ab",
                "#a43f72", "#647811", "#76513a", "#008a9e"]
     size = (7.25, 2.65) if len(keys) > 1 else (3.3, 3.3)
@@ -97,6 +133,27 @@ def examples(out, hosts, keys):
 
 
 def thresholds(out, runs, methods):
+    """Compare high-score fractions for area and membership overlap.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    runs : pandas.DataFrame
+        One row per host, method and repetition from the evaluation notebook.
+    methods : sequence of str
+        Selected algorithm names in display order.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Each point is a mean of host-run percentages at the inclusive 0.80 threshold.
+    Empty circles show area scores and filled diamonds show memberships.
+    """
     from matplotlib.ticker import PercentFormatter
 
     order = [
@@ -154,6 +211,20 @@ def thresholds(out, runs, methods):
 
 
 def panels(methods):
+    """Allocate a grid containing up to three columns.
+
+    Parameters
+    ----------
+    methods : sequence of str
+        Nonempty method list, one panel per entry.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        Figure containing the grid.
+    axes : numpy.flatiter
+        Axes in row-major order with unused panels hidden.
+    """
     n = min(3, len(methods))
     rows = (len(methods) + n - 1) // n
     fig, axes = plt.subplots(
@@ -165,6 +236,31 @@ def panels(methods):
 
 
 def trends(out, sat, methods, n):
+    """Plot binned recovery or fragmentation and save the bin statistics.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    sat : pandas.DataFrame
+        Satellite-level F1, centre offset in Mpc, normalized radius and fragmentation
+        for each host-run.
+    methods : sequence of str
+        Selected algorithm names in display order.
+    n : int
+        4 for radial recovery, 5 for offset recovery or 7 for fragmentation.
+
+    Returns
+    -------
+    bins_table : pandas.DataFrame
+        Bin interval, median position, mean, standard deviation, count and method
+        correlations. Empty if no points qualify.
+
+    Notes
+    -----
+    The grey sample is for display only. Correlations use all eligible points.
+    Fragmentation averages repetitions per satellite before fitting LOWESS.
+    """
     x = "offset" if n == 5 else "radius"
     y = "fragments" if n == 7 else "f1"
     if n == 7:
@@ -299,12 +395,33 @@ def trends(out, sat, methods, n):
 
 
 def ratios(out, runs, methods):
-    """Show reciprocal count ratios at equal distances from one."""
+    """Plot predicted-to-reference group count quantiles on a base-two axis.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    runs : pandas.DataFrame
+        One row per host, method and repetition from the evaluation notebook.
+    methods : sequence of str
+        Selected algorithm names in display order.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Reciprocal ratios are equidistant from unity. The intervals cover the central 50
+    and 90 percent of valid ratios.
+    """
     palette = dict(zip(METHODS, [
         "#4477AA", "#228833", "#66AA55", "#AA3377", "#EE7733",
         "#AA4499", "#777777", "#0099AA", "#CC3311",
     ]))
     values = runs.groupby("method").ratio.quantile([.05, .25, .5, .75, .95]).unstack().loc[methods]
+    # Quantiles include zeros. Only positive values can set logarithmic axis limits.
     positive = values.to_numpy()
     positive = positive[positive > 0]
     lower = min(-3, int(np.floor(np.log2(positive.min())))) if positive.size else -3
@@ -338,6 +455,29 @@ def ratios(out, runs, methods):
 
 
 def photometry(folder, out, h, runs):
+    """Compare colour and magnitude distributions for one host.
+
+    Parameters
+    ----------
+    folder : pathlib.Path
+        Run directory containing DS+ and DBSCAN predictions.
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    h : dict
+        Host with aligned galaxy IDs, labels and magnitudes.
+    runs : pandas.DataFrame
+        One row per host, method and repetition from the evaluation notebook.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Use the first repetition. The common colour scale represents g minus r. The
+    reference central population is marked separately.
+    """
     fig, axes = plt.subplots(
         1, 3, sharex=True, sharey=True, figsize=(9, 3.3), layout="constrained"
     )
@@ -382,6 +522,26 @@ def photometry(folder, out, h, runs):
 
 
 def richness(out, runs, methods):
+    """Plot external score means and sample standard deviations by richness.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    runs : pandas.DataFrame
+        One row per host, method and repetition from the evaluation notebook.
+    methods : sequence of str
+        Selected algorithm names in display order.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Each point pools valid host-run records within a fixed galaxy-count class.
+    """
     fig, axes = panels(methods)
     for ax, m in zip(axes, methods):
         grouped = runs[runs.method == m].groupby("quintile")
@@ -414,7 +574,13 @@ def richness(out, runs, methods):
 
 
 def configure():
-    """Set the common style for notebook figures."""
+    """Set shared Matplotlib fonts, spines and export defaults.
+
+    Returns
+    -------
+    None
+        Updates process-wide Matplotlib settings.
+    """
     plt.rcParams.update(
         {
             "font.size": 9,
@@ -428,7 +594,18 @@ def configure():
 
 
 def gallery(out):
-    """Index saved figures for offline viewing."""
+    """Build a local HTML index of available PNG files.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+
+    Returns
+    -------
+    page : pathlib.Path
+        Path to plots.html. Keep it beside the images for relative links.
+    """
     images = "".join(
         f'<h2>{name.replace("_", " ").title()}</h2><img src="{name}.png" style="max-width:100%">'
         for name in PLOTS.values() if (out / (name + ".png")).exists()
@@ -443,7 +620,20 @@ def gallery(out):
 
 
 def host_ratios(out, props):
-    """Plot group counts per input galaxy, showing the central contribution."""
+    """Plot reference group counts per galaxy with and without the central halo.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    props : pandas.DataFrame
+        Host ID, total richness and qualifying satellite count per host.
+
+    Returns
+    -------
+    data : pandas.DataFrame
+        Both ratios sorted by host ID and indexed by display position.
+    """
     data = props[["host", "richness", "satellites"]].sort_values("host").reset_index(drop=True)
     data.index.name = "host_index"
     data["including_central"] = (data.satellites + 1) / data.richness
@@ -468,7 +658,20 @@ def host_ratios(out, props):
 
 
 def radial_counts(out, curves):
-    """Host count ratio evaluated at each satellite radius, smoothed by method."""
+    """Plot the smoothed host count ratio at satellite radii.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    curves : pandas.DataFrame
+        Output of radial_ratios with method, radius in R200 units and ratio.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+    """
     fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
     for method, group in curves.groupby("method", sort=False):
         ax.plot(group.radius, group.ratio, label=SHORT[method])
@@ -479,8 +682,24 @@ def radial_counts(out, curves):
 
 
 def _label_centres(ax, xy, points):
-    """Keep group keys away from galaxies where space allows."""
+    """Place group annotations using offsets in display coordinates.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Target sky panel.
+    xy : ndarray, shape (N, 2)
+        Galaxy coordinates in degrees.
+    points : list of tuple
+        Centre in degrees, display key and colour for each group.
+
+    Returns
+    -------
+    None
+        Adds annotations and leader lines to the axes.
+    """
     fig = ax.figure
+    # Work in screen coordinates so offsets stay legible across different sky scales.
     occupied = [ax.transData.transform(p) for p, _, _ in points]
     galaxy_positions = ax.transData.transform(xy)
     for center, label, color in points:
@@ -508,7 +727,30 @@ def _label_centres(ax, xy, points):
 
 
 def plot_comparative_clusters(comparison, title="", focus_pair=None, basis="area"):
-    """Compare actual reference and predicted memberships at one sky scale."""
+    """Draw reference, predicted and shared galaxy memberships on aligned axes.
+
+    Parameters
+    ----------
+    comparison : dict
+        Detailed result from calculate_overlap_metrics for one host.
+    title : str, optional
+        Heading for the selected host and repetition.
+    focus_pair : tuple of str or None, optional
+        Displayed reference and prediction keys to isolate, for example R3 and P3.
+    basis : str, optional
+        Use area or member F1 for the one-to-one assignment.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        Three RA and Dec panels in degrees. Membership comes from labels even outside
+        the fitted circles.
+
+    Notes
+    -----
+    The assignment controls colours. The joint panel uses actual shared membership
+    and includes any eligible predicted central group.
+    """
     from matplotlib.colors import hsv_to_rgb, to_rgb
     from matplotlib.lines import Line2D
     from matplotlib.patches import Circle
@@ -615,7 +857,23 @@ def plot_comparative_clusters(comparison, title="", focus_pair=None, basis="area
 
 
 def plot_overlap_metrics(comparison, basis="area", title=""):
-    """Show pairwise overlaps, highlighting positive maximum-total-F1 pairs."""
+    """Show shared counts, completeness, purity and F1 by group pair.
+
+    Parameters
+    ----------
+    comparison : dict
+        Detailed result from calculate_overlap_metrics for one host.
+    basis : str, optional
+        Use area or member F1 for the one-to-one assignment.
+    title : str, optional
+        Heading for the selected host and repetition.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        Four matrices with the positive one-to-one assignments outlined, or an
+        explanatory panel if either axis is empty.
+    """
     from matplotlib.patches import Rectangle
 
     pairs = match_groups(comparison, basis)
@@ -661,7 +919,21 @@ def plot_overlap_metrics(comparison, basis="area", title=""):
 
 
 def correlation_maps(out, by_method):
-    """Raw coefficients across hosts, one row per algorithm."""
+    """Compare per-method Pearson and Spearman associations across hosts.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    by_method : pandas.DataFrame
+        Coefficient table from metric_correlations with hosts and host_runs scopes. Only
+        the hosts scope is plotted.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+    """
     data = by_method[by_method.scope == "hosts"]
     methods = data.method.unique()
     fig, axes = plt.subplots(1, 2, figsize=(11, 1.8 + .43 * len(methods)),
@@ -686,7 +958,21 @@ def correlation_maps(out, by_method):
 
 
 def within_host_correlations(out, by_host):
-    """Show the distribution of rank correlations across individual hosts."""
+    """Plot the spread of rank agreement across individual hosts.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    by_host : pandas.DataFrame
+        Host-level Spearman correlations across algorithms. Undefined values are
+        omitted.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+    """
     fig, ax = plt.subplots(figsize=(8.6, 3.8), layout="constrained")
     ax.axvline(0, color="#6c767c", ls="--", lw=1)
     labels = []
@@ -710,7 +996,31 @@ def within_host_correlations(out, by_host):
 
 
 def host_clouds(out, points, summary, internal, external):
-    """Display descriptive fits and medians without using test predictions."""
+    """Show host means with descriptive fits and equal-count bin medians.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    points : pandas.DataFrame
+        Host means and predictions from host_regression.
+    summary : pandas.DataFrame
+        Regression results indexed by method.
+    internal : str
+        Predictor name. CHI uses a logarithmic horizontal axis.
+    external : str
+        Measured target, ARI or VM.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    The line uses all eligible hosts. The orange medians summarize the point cloud
+    without assuming a linear trend.
+    """
     from matplotlib.ticker import NullFormatter
 
     fig, axes = panels(summary.index)
@@ -739,7 +1049,29 @@ def host_clouds(out, points, summary, internal, external):
 
 
 def prediction_check(out, points, summary, external):
-    """Compare held-out predictions with measured scores on identical axes."""
+    """Compare held-out predictions with measured scores on common axes.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    points : pandas.DataFrame
+        Host means and predictions from host_regression.
+    summary : pandas.DataFrame
+        Regression results indexed by method.
+    external : str
+        Measured target, ARI or VM.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    The diagonal indicates perfect prediction. Panel percentages compare held-out
+    mean squared error with predicting the training mean.
+    """
     data = points.dropna(subset=["prediction"])
     bounds = data[["prediction", external]].to_numpy()
     lo, hi = bounds.min(), bounds.max()
@@ -762,7 +1094,25 @@ def prediction_check(out, points, summary, external):
 
 
 def selection_comparison(out, detail):
-    """Paired differences relative to the best fixed method on the training hosts."""
+    """Compare selection rules using paired differences from the fixed method.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Existing output directory for the generated files.
+    detail : pandas.DataFrame
+        Nonempty held-out host scores from selection_scores.
+
+    Returns
+    -------
+    None
+        Writes the figure as PDF and PNG and leaves it open for display.
+
+    Notes
+    -----
+    Intervals summarize host differences. They are descriptive percentiles, not
+    confidence intervals.
+    """
     targets = detail.target.unique()
     fig, axes = plt.subplots(1, len(targets), figsize=(9.6, 3.6), sharey=True,
                              squeeze=False, layout="constrained")

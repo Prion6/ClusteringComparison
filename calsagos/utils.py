@@ -1,7 +1,5 @@
 # Filename: utils.py
-# Here we found a serie of utilitaries functions which can be used
-# to select cluster members, identify substructures or estimate
-# some interesting physical properties of galaxy clusters
+# Utilities for cluster membership, substructure detection and physical properties.
 # -------------------------------------------------------------------
 # created by    : D. E. Olave-Rojas & P. Cerulo
 # email         : daniela.olave@utalca.cl - pcerulo@inf.udec.cl
@@ -9,6 +7,8 @@
 # update        : June 12, 2024
 # maintainer    : D. E. Olave-Rojas
 # -------------------------------------------------------------------
+
+"""CALSAGOS utilities for distances, neighbour scales and central identification."""
 
 from scipy import stats
 import numpy as np
@@ -25,62 +25,20 @@ __maintainer__ = "D. E. Olave-Rojas"
 
 
 def calc_result(value_array, flag):
-    """delta_sigma = calsagos.utils.calc_result(value_array, flag)
+    """Summarize a sample by its median and percentile widths.
 
-    This function was developed by P. Cerulo (05/09/2014)
+    Parameters
+    ----------
+    value_array : array_like
+        Sample of measurements.
+    flag : str
+        Choose symmetric or asymmetric errors.
 
-        Function that estimates the median and 1 sigma width of a sample
-
-        :param value_array: array with different measurements
-    of a physical quantity which is used to compute the
-    median value and the uncertainty of this physical
-    quantity
-        :param flag: parameter that allows the user to choose
-    between symmetric and asymmetric confidence intervals
-
-    :type value_array: array
-        :type flag: string
-
-    :returns: The median value of the physical quantity
-    and its symetric or asymmetric error
-        :rtype: numpy
-
-    .. note::
-
-        The returned variables are numpy arrays. The first
-    element corresponds to the median value of the
-    physical quantity
-
-    The parameter flag must be between quotes, i.e.
-    "symmetric" or "asymmetric"
-
-    :Example:
-    >>> from calsagos import *
-    >>> import numpy
-    >>> a = numpy.array([1.5, 1.0, 1.4, 1.6, 1.5])
-    >>> utils.calc_result(a, "symmetric")
-    array([1.5 , 0.14])
-    >>>
-    >>> utils.calc_result(a, "asymmetric")
-    array([1.5  , 0.244, 0.036])
-    >>>
-    >>> mean = utils.calc_result(a, "symmetric")[0]
-    >>> error = utils.calc_result(a, "symmetric")[1]
-    >>> print("mean:", mean)
-    mean: 1.5
-    >>> print("error:", error)
-    error: 0.14000000000000012
-    >>>
-    >>> mean = utils.calc_result(a, "asymmetric")[0]
-    >>> error_low = utils.calc_result(a, "asymmetric")[1]
-    >>> error_high = utils.calc_result(a, "asymmetric")[2]
-    >>> print("mean:", mean)
-    mean: 1.5
-    >>> print("error_low:", error_low)
-    error_low: 0.24400000000000022
-    >>> print("error_high:", error_high)
-    error_high: 0.03600000000000003
-
+    Returns
+    -------
+    summary : ndarray
+        Median followed by half the 16th-to-84th percentile span, or separate lower and
+        upper distances from the median.
     """
 
     # -- estimate median and error of the median by using the "asymetric" flag
@@ -108,47 +66,21 @@ def calc_result(value_array, flag):
 
 
 def calc_angular_distance(RA, DEC, RA_cen, DEC_cen, unit_flag):
-    """angular_distance = calc_angular_distance(RA, DEC, RA_cen, DEC_cen, unit_flag)
+    """Compute planar angular distances from a specified centre.
 
-    Function that computes the projected angular
-    distance from a fixed position, for example
-    with respect to the central position of a
-    cluster
+    Parameters
+    ----------
+    RA, DEC : ndarray, shape (N,)
+        Galaxy coordinates in degrees.
+    RA_cen, DEC_cen : float
+        Centre coordinates in degrees.
+    unit_flag : str
+        Output unit, degrees, arcminutes or arcseconds.
 
-    The angular distance between galaxies is estimated
-    as the euclidean distance
-
-    This funcion was develop by P. Cerulo (13/12/2015)
-
-        :param RA: Right Ascention of the galaxy
-    :param DEC: Declination fo the galaxy
-    :param RA_cen: Right Ascention of the
-        fixed position
-    :param DEC_cen: Declination of the
-        fixed position
-    :param unit_flag: set the units for
-        the angular distance (deg, arcmin or arsec)
-
-        :type RA        : float, array
-        :type DEC       : float, array
-    :type RA_cen    : float
-    :type DEC_cen   : float
-    :type unit_flag : string ("degrees",
-        "arcminutes" or "arcseconds")
-
-        :returns: angular distance from a fixed position
-        :rtype: array
-
-        :Example:
-        >>> import numpy as np
-        >>> ra = np.array([64.197184, 64.197281, 64.197996])
-        >>> dec = np.array([-24.223233, -23.885687, -23.954148])
-        >>> ra0 =  64.0349
-        >>> dec0 = -24.0724
-        >>> from calsagos import utils
-        >>> utils.calc_angular_distance(ra, dec, ra0, dec0, "degrees")
-        array([0.22155516, 0.24744562, 0.20145431])
-
+    Returns
+    -------
+    distance : ndarray, shape (N,)
+        Planar distances. Invalid coordinates receive −99.9 before unit conversion.
     """
 
     # -- defining useful quantities
@@ -201,68 +133,20 @@ def calc_angular_distance(RA, DEC, RA_cen, DEC_cen, unit_flag):
 
 
 def calc_knn_galaxy_distance(RA, DEC, knn):
-    """calsagos.utils.calc_knn_galaxy_distance(RA, DEC, knn)
+    """Calculate angular distances to nearby galaxies.
 
-        Function that computes the angular
-    distance between one galaxy and their
-    k-nearest neighbors
+    Parameters
+    ----------
+    RA, DEC : ndarray, shape (N,)
+        Galaxy coordinates in degrees.
+    knn : int
+        Number of sorted distances used per galaxy.
 
-    This funcion was develop by D. Olave-Rojas
-    (23/07/2021)
-
-        :param RA: Right Ascension of the galaxies
-        in degree units
-    :param DEC: Declination of the galaxies
-        in degree units
-    :param knn: k nearest neighbors
-
-    :type RA    : array
-    :type DEC   : array
-    :type knn   : int
-
-        :returns: the distance between one galaxy
-        and its K-Nearest Neighbors and the
-        mean distance between one galaxy and
-        their k-nearest neighbors
-    :rtype: numpy array
-
-    .. note::
-
-    The angular galaxy distance is estimated as
-    the euclidian distance between one galaxy and
-    the all galaxies in the sample, then this
-    function selects the K-Nearest Neighbors to a
-    each galaxies.
-
-    The output of this module is:
-
-    calc_knn_galaxy_distance(RA, DEC, knn)[0] corresponds to the
-        distance from a galaxy to its K-Nearest Neighbor
-
-    calc_knn_galaxy_distance(RA, DEC, knn)[1] corresponds to the
-        mean distance between a galaxy and its K-Nearest Neighbors
-
-        :Example:
-        >>> import numpy as np
-        >>> ra = np.array([64.197184, 64.197281, 64.197996,
-        63.966533, 64.024977, 64.033479, 63.968247, 64.028488,
-        64.027309, 63.972432])
-        >>> dec = np.array([-24.223233, -23.885687, -23.954148,
-        -23.922035, -24.072083, -24.150164, -23.944553,
-        -24.084211, -24.145245, -23.940725])
-        >>> from calsagos import utils
-        >>> distance = utils.calc_knn_galaxy_distance(ra, dec, 3)
-        >>> print("knn_distance: ", distance[0])
-        knn_distance:  [0.18692149092332042 0.2314870498429722
-        0.20939015876109987 0.022583137957332477 0.07319915619732219
-        0.06614157761952831 0.022583137957332477 0.06104538636948666
-        0.06104538636948666 0.019598834174510787]
-        >>> print("mean_knn_distance: ", distance[1])
-        mean_knn_distance:  [0.12206445588416259 0.09998392781208672
-        0.0926182974514626 0.014060657377281087 0.028608380501801842
-        0.024677474759596574 0.009418268390844512 0.024557123892523333
-        0.022978744342916024 0.008423500463237282]
-
+    Returns
+    -------
+    distances : ndarray
+        Two rows giving the kth distance and the mean of the first k distances in
+        degrees.
     """
 
     # -- defining output quantities
@@ -310,62 +194,22 @@ def calc_knn_galaxy_distance(RA, DEC, knn):
 
 
 def best_eps_dbscan(id, distance):
-    """calsagos.utils.best_eps_dbscan(id_galaxy, galaxy_distance)
+    """Select the DBSCAN radius from the neighbour-distance elbow.
 
-        Function that finding the elbow distance between
-    galaxies. This distance is used as eps in the
-    LAGASU implementation.
+    Parameters
+    ----------
+    id : ndarray, shape (N,)
+        Galaxy identifiers. Only their count sets the length of the rank axis.
+    distance : ndarray, shape (N,)
+        Neighbour distances in degrees.
 
-    This implementation is based on the approach
-    suggest by Ester 1996 to selec the best value
-    to eps
-
-    This funcion was develop by D. Olave-Rojas
-    (07/09/2021)
-
-        :param id: ID of each galaxy in the sample
-    :param distance: distance between
-        galaxies
-
-    :type id_galaxy: array
-    :type galaxy_distance: array
-
-        :returns: elbow distance between galaxies
-        :rtype: float
-
-    .. note::
-
-    The distance between galaxies can be determine
-    as the projected euclidean distance between
-    galaxies or between a galaxy and its K-Nearest
-    Neighbor.
-
-    To determine the projected euclidean distance
-    between galaxies the user can used the function
-    calc_mean_angular_galaxy_distance(RA, DEC) or
-    the function calc_knn_galaxy_distance(RA, DEC, knn)
-    both are available in utils module as part
-    of CALSAGOS package
-
-        :Example:
-    >>> import numpy as np
-    >>> id = np.array([341000117030202.0, 341000117029276.0,
-    341000117029404.0, 341000117029483.0, 341000117029983.0,
-    341000117029614.0, 341000117029149.0, 341000117030088.0])
-    >>> ra = np.array([96.4737786539, 96.5948071255,
-    96.4413750785, 96.5698475786, 96.4802179965, 96.56326854,
-    96.5878971202, 96.4808231266])
-    >>> dec = np.array([-7.78071524633, -7.82582696523,
-    -7.78138696923, -7.77668028787, -7.84946684319,
-    -7.82657346754, -7.80012448146, -7.79229815527])
-    >>> from calsagos import utils
-    >>> knn_distance = utils.calc_knn_angular_galaxy_distance(ra, dec, 3)[0]
-    >>> utils.best_eps_dbscan(id, knn_distance)
-    0.04092923746784588
-
+    Returns
+    -------
+    epsilon : float
+        Distance at the elbow selected by Rotor, in degrees.
     """
 
-    # -- sorting the distances from a galaxy to it k-nearest neighbor
+    # -- Sort distances to the kth nearest neighbour.
     galaxy_distance = np.sort(distance, axis=0)
 
     # -- defining output quantities
@@ -399,33 +243,21 @@ def best_eps_dbscan(id, distance):
 
 
 def estimate_central_parameters(ra, dec, redshift, label):
-    """calsagos.utils.estimate_central_parameters(ra, dec, redshift, label)
+    """Summarize groups by their median coordinates and redshift.
 
-    Function that estimates the central coordinates,
-    central redshift and total members of each
-    identified substructures by using LAGASU.
+    Parameters
+    ----------
+    ra, dec : ndarray, shape (N,)
+        Galaxy coordinates in degrees.
+    redshift : ndarray, shape (N,)
+        Galaxy redshifts.
+    label : ndarray, shape (N,)
+        Spatial group IDs with −1 reserved for noise.
 
-    This funcion was develop by D. Olave-Rojas
-    (01/06/2022)
-
-        :param ra: Right Ascention (R.A.) of each
-        galaxy in the catalogue with substructures
-        :param dec: Declination (Dec.) of each
-        galaxy in the catalogue with substructures
-    :param redshift: redshift of each galaxy in
-        the catalogue with substructures
-    param label: label to identify each
-        substructure
-
-    :type ra: array
-    :type dec: array
-    :type redshift: array
-    :type label: array
-
-        :returns: central coordinates and redshift
-        of each substructure
-        :rtype: array
-
+    Returns
+    -------
+    central_values : ndarray
+        Group IDs, median RA, median Dec, median redshift and membership counts.
     """
 
     # -- removing galaxies that are part of the principal halo
@@ -492,63 +324,33 @@ def rename_substructures(
     r200,
     flag,
 ):
-    """calsagos.utils.rename_substructures(ra_galaxy, dec_galaxy, redshift_galaxy, id_galaxy, ra_cluster, dec_cluster, redshift_cluster, r200, flag)
+    """Assign central status and renumber spatial groups.
 
-    Function that renames the substructures depending
-    of the type of the sample
+    Parameters
+    ----------
+    ra_galaxy : ndarray, shape (N,)
+        Right ascension in degrees.
+    dec_galaxy : ndarray, shape (N,)
+        Declination in degrees.
+    redshift_galaxy : ndarray, shape (N,)
+        Galaxy redshifts.
+    id_galaxy : ndarray, shape (N,)
+        Spatial labels before central identification.
+    ra_cluster : float
+        Cluster right ascension in degrees.
+    dec_cluster : float
+        Cluster declination in degrees.
+    redshift_cluster : float
+        Cluster redshift.
+    r200 : float
+        Angular R200 in degrees.
+    flag : str
+        Central selection convention, zspec or zphot.
 
-    This funcion was develop by D. E. Olave-Rojas
-    (02/06/2022) and was updated by D. E. Olave-Rojas
-    (30/01/2025)
-
-        :param ra_galaxy: Right Ascention (R.A.) of each
-        galaxy in the catalogue with substructures
-        :param dec_galaxy: Declination (Dec.) of each
-        galaxy in the catalogue with substructures
-    :param redshift_galaxy: redshift of each galaxy in
-        the catalogue with substructures
-    :param id_galaxy: label to identify each
-        substructure
-    :param ra_cluster: central Right Ascention (R.A.)
-        of the cluster
-    :param dec_cluster: central Declination (Dec.)
-        of the cluster
-    :param redshift_cluster: central redshift of the
-        cluster
-    :param r200: is the typical radius of a sphere
-        with a mean density equal to 200 times the
-        critical density. This parameter must be
-        in degrees
-    :param flag:  parameter that allows the user to
-        choose between photometric of spectroscopic
-        sample. If flag == 'zphot' the input must be
-        photometric sample. If flag == 'zspec" the
-        input must be spectroscopic sample
-
-    :type ra_galaxy         : array
-    :type dec_galaxy        : array
-    :type redshift_galaxy   : array
-    :type id_galaxy         : array
-    :type ra_cluster        : float
-    :type dec_cluster       : float
-    :type redshift_cluster  : float
-    :type r200              : float
-    :type flag              : string
-
-    :returns: array with the new label of substructures
-        :rtype: array
-
-    .. note::
-
-    Due to the uncertainties in z-phot estimation, when
-    the user set the parameter "flag" as "zphot" all
-    substructures within r200 are considered as part of
-    the principal halo. On the other hand, when the user
-    set the parameter "flag" as "zspec" the nearest
-    substructure to the center of the cluster is considered
-    as the principal halo. Galaxies on the principal halo
-    have an id = -1
-
+    Returns
+    -------
+    final_id : ndarray
+        Reassigned labels with −1 for the main halo or noise.
     """
     label = np.unique(id_galaxy)
     dim_sample_all = len(id_galaxy)

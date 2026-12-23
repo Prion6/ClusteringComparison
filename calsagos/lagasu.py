@@ -16,6 +16,8 @@
 # -------------------------------------------------------------------
 
 # -- Import preexisting python modules
+"""CALSAGOS substructure identification in redshift components."""
+
 import numpy as np
 from sklearn import mixture
 from sklearn.cluster import DBSCAN
@@ -49,98 +51,49 @@ def lagasu(
     r200,
     flag,
 ):
-    """LAGASU is a function that assigns galaxies to different
-    susbtructures in and around a galaxy cluster
+    """Fit redshift components and identify spatial density groups.
 
-    This function was developed by D. E. Olave-Rojas and
-    D. A. Olave-Rojas (07/05/2021) and was updated by
-    D. E. Olave-Rojas (06/17/2024)
+    Parameters
+    ----------
+    id_galaxy : ndarray, shape (N,)
+        Input row identifiers, carried through the selection.
+    ra_galaxy : ndarray, shape (N,)
+        Right ascension in degrees.
+    dec_galaxy : ndarray, shape (N,)
+        Declination in degrees.
+    redshift_galaxy : ndarray, shape (N,)
+        Galaxy redshifts.
+    range_cuts : int
+        Exclusive upper limit for mixture component counts starting at one.
+    galaxy_separation : float
+        DBSCAN neighbourhood scale in the spatial metric, degrees for the benchmark.
+    n_galaxies : int
+        Minimum samples for the spatial density estimator.
+    metric_distance : str
+        Spatial metric, euclidean in the benchmark.
+    method : str
+        Spatial clustering option, dbscan or hdbscan.
+    ra_cluster : float
+        Cluster right ascension in degrees.
+    dec_cluster : float
+        Cluster declination in degrees.
+    redshift_cluster : float
+        Cluster redshift.
+    r200 : float
+        Angular R200 in degrees.
+    flag : str
+        Central selection convention, zspec or zphot.
 
-    The input of LAGASU can be a sample of galaxies in a cluster
-    of a sample of galaxies previously selected as potential
-    members of a substructure in and around a single galaxy
-    cluster. The selection of potential members of substructures
-    can be done by using the Dressler-Schectamn Test or DS-Test
-    (Dressler & Schectman 1988)
+    Returns
+    -------
+    lagasu_parameters : ndarray
+        Seven rows containing IDs, RA, Dec, redshifts, mixture component, corrected
+        spatial label and final group ID.
 
-    lagasu(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-    range_cuts, galaxy_separation, n_galaxies, metric_distance,
-    method, ra_cluster, dec_cluster, r200, flag)
-
-        :param ra_galaxy: is the Right Ascension of each galaxy in
-        the sample. This parameter must be in degree units
-    :param dec_galaxy: is the Declination of each galaxy in
-        the sample. This parameter must be in degree units
-    :param redshift_galaxy: redshift of each galaxy in the
-        cluster
-    :param range_cuts: to perform the cuts in the redshift
-        space is neccesary to give a range that allows find the
-        best number of cuts in redshift. The parameter "range_cuts"
-        is the end of the range which is defined in LAGASU as
-        range(1, range_cuts). Therefore, range_cuts must be greater
-        than 1
-    :param galaxy_separation: physical separation between
-        galaxies in a substructure the units must be the
-        same as the ra_galaxy and dec_galaxy
-    :param n_galaxies: minimum number of galaxies to define a group
-    :param metric_distance: metric used to calcule the distance
-        between instances in a feature array. Metric must be
-        'euclidean' or 'haversine'
-    :param method: clustering algorithm used to grouping galaxies
-        in substructures. Method must be 'dbscan' or 'hdbscan'
-    :param ra_cluster: central Right Ascention (R.A.)
-        of the cluster
-    :param dec_cluster: central Declination (Dec.)
-        of the cluster
-    :param redshift_cluster: central redshift of the
-        cluster
-    :param r200: is the typical radius of a sphere
-        with a mean density equal to 200 times the
-        critical density. This parameter must be
-        in degrees
-    :param flag:  parameter that allows the user to
-        choose between photometric of spectroscopic
-        sample. If flag == 'zphot' the input must be
-        photometric sample. If flag == 'zspec" the
-        input must be spectroscopic sample
-
-    :type ra_galaxy         : array
-    :type dec_galaxy        : array
-        :type redshift_galaxy   : array
-    :type range_cuts        : int
-    :type galaxy_separation : int, float
-    :type n_galaxies        : int, float
-    :type metric_distance   : string
-    :type method            : string
-    :type ra_cluster        : float
-    :type dec_cluster       : float
-    :type redshift_cluster  : float
-    :type r200              : float
-    :type flag              : string
-
-        :returns: label to each galaxy,
-        which corresponds to identify
-        each substructure
-        :rtype: array
-
-    .. note::
-
-    LAGASU will give us three labels as output:
-    i) lagasu[4] that corresponds to the label
-    putting by GMM and varies between 0 to N,
-    ii) lagasu[5] that corresponds to the label
-    putting by DBSCAN after to run gmm and varies
-    between -1 to N, where -1 corresponds to noise
-    and galaxies within a substructure have a label
-    between 0 to N, and iii) lagasu[6] that corresponds
-    to the corrected label considering galaxies in
-    substructures and in the principal halo. Galaxies
-    in substructures are a label between 0 to N.
-    Whereas, galaxies in the principal halo have
-    a label equal to -1. For details about this
-    correction see the help of the function
-    "rename_substructures" in utils module.
-
+    Notes
+    -----
+    The Gaussian mixture uses random_state=4. Preserve both label rows because the
+    final central code can also denote spatial noise.
     """
     print("-- starting LAGASU --")
     print("--- input parameters ---")

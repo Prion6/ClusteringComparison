@@ -7,6 +7,8 @@
 #   Full Text: https://github.com/josegit88/MilaDS/blob/main/LICENSE
 
 # -*- coding: utf-8 -*-
+"""MilaDS group detection with simulated line-of-sight velocities."""
+
 import numpy as np
 import scipy as sc
 import random
@@ -38,37 +40,54 @@ def DSp_groups(
     auth_i=None,
     ddof=None,
 ):
-    """
-    Detection and characterization of substructures in galaxy clusters,
-    implementing the DS+ method by Biviano+2017.
+    """Search projected neighbourhoods for significant kinematic deviations.
 
-    Inputs:
+    Parameters
+    ----------
+    Xcoor, Ycoor : array_like, shape (N,)
+        Projected host-centred offsets in kpc.
+    Vlos : array_like, shape (N,)
+        Rest-frame line-of-sight velocities in km/s.
+    Zclus : float
+        Cluster redshift.
+    cluster_name : str, optional
+        Legacy cluster identifier.
+    nsims : int, optional
+        Monte Carlo realizations per candidate, default 1000.
+    Plim_P : float, optional
+        Strict significance cutoff in percent, default 1.
+    Ng_jump : int, optional
+        Step in candidate membership, default 3.
+    Ng_max : int, optional
+        Legacy argument. The search resets the upper bound to sqrt(N).
+    overlapping_groups : bool, optional
+        Allow a galaxy to participate in overlapping groups.
+    anti_fragmentation : bool, optional
+        Apply the merging step when overlapping groups are disabled.
+    compare_Method : str, optional
+        Dispersion profile option. The benchmark uses loess.
+    auth_i : str, optional
+        Legacy concentration argument. The NFW call uses MDvdB200.
+    ddof : int, optional
+        Degrees of freedom subtracted for simulated velocity dispersion, default 1.
 
-    Xcoor, Ycoor: Coordinates (x,y) in physical kpc of the cluster galaxies. (1-D array per coordinate)
-    Vlos: Line-of-sight velocities in km/s of the cluster galaxies. (1-D array)
-    Zclus: redshift of the cluster. (float)
-    cluster_name: String with the name of the cluster data. Is completely optional, by default is "cluster_proofs"
-    nsims: integer with number of simulations, by default is 1000.
-    Plim_P: DS+ significance threshold in percent (default 1)
-    Ng_jump: integer with number of multiplicity of assigned groups, by default is 3
-    Ng_max: integer with the maximun number of multipliplicity, by default is square(N_gal of the cluster)
-    overlapping_groups: If False, then when a galaxy is assigned to a DS+ group, all other groups to which that galaxy belongs are discarded, by default is False
-    anti_fragmentation: Combine one or more DS+ groups when the criteria of closeness and average group velocity are met, by defalut is True, and is necessary that overlapping_groups=False
-    compare_Method: type of profile comparison, you can select between: "NFW", "fit", "loess", by default is "loess"
-    auth_i: coefficients of model, by default is "MDvdB200"
-    ddof: degrees of freedom, by default is 1
+    Returns
+    -------
+    candidates : ndarray
+        Eleven columns per candidate, including row index, group size, kinematic
+        deviations and the two probabilities and their minimum.
+    allocation : ndarray
+        Galaxy assignments. For non-overlapping groups the shape is (N, 12). Columns 0
+        and 8 hold original row index and group label, with −1 for unassigned rows.
+    summary : ndarray
+        Eight fields per detected group including count, position and velocity summaries
+        and probability statistics. Can be empty.
 
-    Output:
-
-    Return three arrays:
-        - individual information of each galaxy per multiplicity in each DS+ group
-        - information of assignment of DS+ groups, with no-overlaping galaxies
-        - summary of DS+ identified groups
-
-    Example brief running:
-
-    milaDS.DSp_groups(Xcoor=data_sample[:,1], Ycoor=data_sample[:,2], Vlos=data_sample[:,3], Zclus=0.296, cluster_name="Cl1", nsims=100, Plim_P=10)
-
+    Notes
+    -----
+    Both NumPy normal draws and Python sampling contribute to each simulation. The
+    calling adapter seeds both generators. Candidate sizes start at three and stop
+    before floor(sqrt(N)).
     """
 
     cluster_name = "cluster_proofs" if cluster_name is None else cluster_name

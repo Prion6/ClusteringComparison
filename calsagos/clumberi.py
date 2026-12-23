@@ -3,6 +3,8 @@
 # CLUMBERI: CLUster MemBER Identifier is a Python script that allows to identify cluster members using Gaussian Mixture Modules (GMM)
 
 # Section dedicated to import python modules
+"""CALSAGOS membership selection from sky positions and redshift."""
+
 import numpy as np
 from astropy.stats import biweight_scale
 from astropy.stats import biweight_location
@@ -34,91 +36,37 @@ def clumberi(
     dec_cluster,
     range_cuts,
 ):
-    """CLUMBERI (CLUster MemBER Identifier) is a
-    function that selects members in a single cluster
-    using Gaussian Mixture Modules (GMM) in 3-dimension
+    """Select cluster members using Gaussian mixtures and redshift clipping.
 
-    This function was developed by D. Olave-Rojas (03/08/2021)
+    Parameters
+    ----------
+    id_galaxy : ndarray, shape (N,)
+        Input row identifiers, carried through the selection.
+    ra_galaxy : ndarray, shape (N,)
+        Right ascension in degrees.
+    dec_galaxy : ndarray, shape (N,)
+        Declination in degrees.
+    redshift_galaxy : ndarray, shape (N,)
+        Galaxy redshifts.
+    cluster_initial_redshift : float
+        Starting redshift of the cluster.
+    ra_cluster : float
+        Cluster right ascension in degrees.
+    dec_cluster : float
+        Cluster declination in degrees.
+    range_cuts : int
+        Exclusive upper limit for mixture component counts starting at one.
 
-    CLUMBERI uses as input the position and redshift of the
-    galaxies and the central position and redshift of the
-    clsuter
+    Returns
+    -------
+    cluster_array : ndarray, shape (7,)
+        Object array of member IDs, RA, Dec, redshift, revised cluster redshift,
+        velocity dispersion and bootstrap uncertainty. Velocities are in km/s.
 
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-    cluster_initial_redshift, ra_cluster, dec_cluster, range_cuts)
-
-    :param id_galaxy: ID of each galaxy in the field of
-        view of the cluster
-        :param ra_galaxyRight Ascension (R.A.) of each galaxies
-        in degree units
-    :param dec_galaxy: Declination (Dec.) of each galaxies
-        in degree units
-    :param redshift_galaxy: redshift of each galaxy in the
-        field of view of the cluster
-        :param cluster_initial_redshift: central redshift of the
-        cluster
-    :param ra_cluster: Right Ascension (R.A.) of the cluster
-        in degree units
-    :param dec_cluster: Declination (Dec.) of the cluster in
-        degree units
-    :param range_cuts: to perform the cuts in the redshift
-        space is neccesary to give a range that allows find the
-        better number of gaussian to fit, where "range_cuts" is
-        the end of this range which is defined as range(1, range_cuts).
-        Therefore, range_cuts must be greater than 1
-
-    :type id_galaxy: array
-    :type ra_galaxy: array
-    :type dec_galaxy: array
-        :type redshift_galaxy: array
-    :type cluster_initial_redshift: int, float
-    :type ra_cluster float
-    :type dec_cluster float
-    :type range_cuts: int
-
-        :returns: array with the cluster members, redshift, velocity
-        dispersion and sigma of the cluster
-        :rtype: array
-
-    .. note::
-
-    The output of this module is:
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[0]: corresponds to the ID of the cluster
-        members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[1]: corresponds to the R.A. of the cluster
-        members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[2]: corresponds to the Dec of the cluster
-        members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[3]: corresponds to the redshift of the
-        cluster members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[4]: corresponds to the redshift of the
-        cluster estimated in the sample of members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[5]: corresponds to the velocity dispersion
-        of the cluster estimated in the sample of members
-
-    clumberi(id_galaxy, ra_galaxy, dec_galaxy, redshift_galaxy,
-        cluster_initial_redshift, ra_cluster, dec_cluster,
-        range_cuts)[6]: corresponds to the uncertainty of the
-        velocity dispersion of the cluster estimated in the
-        sample of members
-
+    Notes
+    -----
+    The Gaussian mixture uses random_state=6. Bootstrap resampling estimates the
+    dispersion uncertainty after membership selection.
     """
 
     print("..starting CLUMBERI..")
